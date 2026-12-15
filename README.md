@@ -7,7 +7,7 @@
 **AI 驱动的计算化学桌面工作台**
 一句话建模 · 生成 Gaussian / VASP / xTB / CREST / Multiwfn 输入 · 提交前自动检查 · 提交到你自己的超算 · 运行中巡检 · 结果与波函数可视化
 
-[![版本](https://img.shields.io/badge/版本-v0.0.1-2FB3A3)](../../releases)
+[![版本](https://img.shields.io/github/v/release/CloudTimWhite/PEScape?label=版本&color=2FB3A3)](../../releases)
 [![许可证](https://img.shields.io/badge/许可证-MIT-D3852A)](LICENSE)
 [![平台](https://img.shields.io/badge/平台-Windows%2010%2F11%20x64-141B24)](../../releases)
 [![Built with Claude](https://img.shields.io/badge/开发-由%20Claude%20协助编写-25877B)](AI_DEVELOPMENT.md)
