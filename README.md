@@ -134,7 +134,7 @@ https://github.com/user-attachments/assets/91f9a3d6-5078-4684-822c-e92c7e296a41
 
 ## ⬇️ 下载与安装
 
-1. 打开 [Releases 页面](../../releases/latest)，下载 **`PEScape-0.0.1-portable.exe`**（约 107 MB）。
+1. 打开 [Releases 页面](../../releases/latest)，下载 **`PEScape-版本号-portable.exe`**（例如 `PEScape-0.0.2-portable.exe`，约 107 MB）。
 2. 双击运行即可（便携版，不需要安装；每次启动先用几秒解压）。
 3. 第一次运行时 Windows 可能提示“Windows 已保护你的电脑”（因为这个开源小项目还没有购买代码签名证书）：点 **更多信息 → 仍要运行**。
 4. 设置保存在 `%APPDATA%\PEScape`。
@@ -175,7 +175,7 @@ https://github.com/user-attachments/assets/91f9a3d6-5078-4684-822c-e92c7e296a41
 <details>
 <summary><b>支持 macOS / Linux 吗？</b></summary>
 
-v0.0.1 只发布了 Windows 版。源码基于 Electron，理论上可以打包 Linux / macOS 版，但还没有测试——欢迎有条件的朋友帮忙。
+目前只发布了 Windows 版。源码基于 Electron，理论上可以打包 Linux / macOS 版，但还没有测试——欢迎有条件的朋友帮忙。
 </details>
 
 <details>
