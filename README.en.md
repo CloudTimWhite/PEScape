@@ -9,13 +9,10 @@
 [中文](README.md) · [Download v0.0.1](../../releases/latest) · [Issues](../../issues)
 
 
+</div>
 
 
 https://github.com/user-attachments/assets/25702861-1066-4108-bd73-f1dcce12fc8e
-
-
-</div>
-
 ## What it is
 
 PEScape is a Windows desktop app that puts the whole routine of a computational chemist in one window:
