@@ -1,0 +1,13 @@
+# 行尾规则：仓库里统一存 LF；Windows 批处理在任何系统上检出都用 CRLF（cmd 需要 CRLF）
+* text=auto
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 二进制文件不做任何转换
+*.png binary
+*.jpg binary
+*.ico binary
+*.bmp binary
+*.icns binary
+*.woff2 binary
+*.mp4 binary
