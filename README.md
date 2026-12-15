@@ -27,9 +27,9 @@
   方式 2：在 GitHub 网页上编辑本文件，把一个 ≤10 MB 的 mp4 直接拖进编辑框，
           GitHub 会自动生成一行视频地址，用它替换下面这一整行即可（页面里会出现播放器）。
 -->
-[![点击观看演示视频](docs/images/video-cover.png)](https://www.bilibili.com/video/BVxxxxxxxxxx)
+https://github.com/user-attachments/assets/91f9a3d6-5078-4684-822c-e92c7e296a41
 
-> 📺 完整演示视频正在制作中，上线后会放在这里（B 站）。
+
 
 ---
 
