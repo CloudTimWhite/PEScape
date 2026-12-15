@@ -24,6 +24,7 @@ src/
     rules/engine.js    规则引擎：运行规则表、应用修改、全部自动修复、规则自检（正反例）
     rules/gaussian.js  Gaussian 输入检查规则库（46 条，每条带正反例；能自动修复的给出 edit）
     vasp.js        INCAR/KPOINTS/POSCAR 生成、POTCAR 拼接方案、校验、OUTCAR/OSZICAR/DOSCAR 解析、报错诊断
+    potcar.js      POTCAR 库查找脚本（vaspkit / 环境变量 / 常见位置 / 搜索）、候选排序、缺失解析、作业脚本拼接行改写
     xtb.js         xTB/CREST 命令、校验、输出解析（含 CREST QCG）、预优化作业与结果读取
     multiwfn.js    Multiwfn 批处理配方、输出解析
     scheduler.js   Slurm/PBS/LSF 作业脚本、提交命令、队列状态解析
@@ -75,6 +76,7 @@ src/
     js/xtbpre.js     GFN2-xTB 预优化（本机 / 超算登录节点，约束距离）
     js/onboarding.js 首次启动向导
     js/cluster.js    超算环境自动探测（含 xTB / CREST：与安装窗口同一套检测，自己写的加载命令不会被清空）
+    js/potcarfix.js  提交时找不到 POTCAR：在超算上查找 POTCAR 库、核对所需元素、保存选定路径后继续提交
     js/theme.js      深浅主题与配色取值
     js/settings.js   设置
     js/ui.js         通用组件：弹窗、确认、提示、右键菜单、可搜索下拉框 combo（点开显示全部、打字过滤、可输入列表外的值；不要用 <input list>，它只显示与当前值匹配的项）
@@ -99,6 +101,7 @@ test/
                    full / flows2 / flows3（首次向导、建模、AI 建模提交）/ faults（故障注入）/ looks（深浅主题截图）
                    flows4（参数/结构面板、LSF、站点）/ flows5（拖放引用、多个对话、几何参数、巡检、本机 Multiwfn、安装 xTB/CREST）
                    flows10（1.0.7：下拉框与选项清单）
+                   flows11（v0.0.2：POTCAR 库查找与提交时修复）
                    flows9（1.0.7：新标志、自动探测 / 安装窗口识别 ~/BMZ 下的 xTB/CREST 并能提交、掺杂建模与 AI 修改、启动页）
                    flows8（1.0.6：赝势方案与 BSE、保存 / 接受 / 提交前检查、规则一键修复、文件夹检查、AI 写入前检查、xTB 预优化、CREST QCG）
                    flows6（1.0.3/1.0.4）/ flows7（1.0.5：提交时浏览超算目录、重复关键词一键合并、AI 检查、定位文件、超算 fchk→Multiwfn、表面预设与终止面、CREST 结果页）
@@ -127,6 +130,7 @@ xvfb-run -a node test/e2e/flows6.mjs    # 1.0.3：结果页滚动与头部、结
 xvfb-run -a node test/e2e/flows7.mjs    # 1.0.5：远程目录选择、route 去重、AI 检查、定位文件、超算 fchk、表面预设/终止面/二维、CREST 结果页
 xvfb-run -a node test/e2e/flows8.mjs    # 1.0.6：规则库 / 赝势 / 强制检查 / xTB 预优化 / QCG
 xvfb-run -a node test/e2e/flows10.mjs   # 1.0.7：下拉框选项完整、选了一项后其他仍在、键盘与搜索、VASP 泛函
+xvfb-run -a node test/e2e/flows11.mjs   # v0.0.2：POTCAR 库查找（vaspkit / 环境变量 / 搜索）、提交时找不到 POTCAR 自动修复
 xvfb-run -a node test/e2e/flows9.mjs    # 1.0.7：标志、xTB/CREST 自动探测与采用已安装版本、掺杂建模与 AI 修改、启动页
 node scripts/check-inputs.mjs <文件夹>  # 用规则库批量检查一批 .gjf（收集误报 / 漏报，扩充 test/corpus）
 node scripts/rules-doc.mjs             # 生成 docs/RULES.md（规则清单）

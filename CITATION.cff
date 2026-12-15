@@ -5,8 +5,8 @@ abstract: "A Windows desktop application for building structures, generating Gau
 type: software
 authors:
   - name: "PEScape contributors"
-version: "0.0.1"
-date-released: "2026-12-15"
+version: "0.0.2"
+date-released: "2026-12-16"
 license: MIT
 repository-code: "https://github.com/CloudTimWhite/PEScape"
 keywords:

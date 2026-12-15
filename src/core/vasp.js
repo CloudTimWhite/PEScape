@@ -215,7 +215,8 @@ export function parseINCAR(text) {
 export function potcarPlan(order, { root = '$HOME/potpaw_PBE', map = {} } = {}) {
   const names = order.map(e => map[e] || VASP_RECOMMENDED_POTCAR[e] || e);
   const files = names.map(n => `${root.replace(/\/$/, '')}/${n}/POTCAR`);
-  const cmd = `cat ${files.join(' ')} > POTCAR`;
+  // 先写临时文件、全部成功再替换：某个元素找不到时不会留下空的或缺元素的 POTCAR
+  const cmd = `{ cat ${files.join(' ')} > POTCAR.qf.tmp && mv -f POTCAR.qf.tmp POTCAR; } || { rm -f POTCAR.qf.tmp; false; }`;
   const check = `grep -h -E "TITEL|ENMAX" POTCAR`;
   return { names, files, command: cmd, checkCommand: check };
 }

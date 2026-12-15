@@ -11,7 +11,7 @@ body:
     attributes:
       label: 软件版本
       description: 左上角菜单 → 关于，或状态栏右下角
-      placeholder: v0.0.1
+      placeholder: v0.0.2
     validations:
       required: true
   - type: dropdown

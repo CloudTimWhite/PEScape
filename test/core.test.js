@@ -101,7 +101,8 @@ test('VASP 输入生成：弛豫 / 表面 / AIMD', () => {
   assert.equal(r.mesh[2], 1);
   assert.match(r.files.POSCAR, /Selective dynamics/);
   assert.deepEqual(r.potcar.names, ['Pt']);
-  assert.match(r.potcar.command, /^cat .*\/Pt\/POTCAR > POTCAR$/);
+  // 先写临时文件、成功才替换：缺元素时不留下空的或不完整的 POTCAR
+  assert.match(r.potcar.command, /^\{ cat .*\/Pt\/POTCAR > POTCAR\.qf\.tmp && mv -f POTCAR\.qf\.tmp POTCAR; \} \|\| \{ rm -f POTCAR\.qf\.tmp; false; \}$/);
   const iss = V.validateVaspInputs(r.files, { enmaxMax: 230.283 });
   assert.equal(iss.filter(i => i.level === 'error').length, 0, JSON.stringify(iss));
   const md = V.buildVaspInputs(slab, { task: 'aimd', aimd: { temperature: 500, steps: 2000 } });

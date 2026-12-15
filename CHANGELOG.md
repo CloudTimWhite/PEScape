@@ -2,6 +2,22 @@
 
 本项目的版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)：`主版本.次版本.修订号`。0.x 版本表示仍处于早期阶段，功能和界面可能变化。
 
+## [v0.0.2] - 2026-12-16 · POTCAR 找不到时自动修复
+
+修复用户反馈的问题：提交 VASP 作业时报“在超算上拼接 POTCAR 失败：No such file or directory”，改了设置后重新提交仍然失败。
+
+### 新增
+- **提交时找不到 POTCAR 自动修复**：弹出“找不到 POTCAR”窗口，自动在超算上查找 POTCAR 库并标出是否包含所需元素，默认选中最可能的一个；也可以手动填写并检查。确认后保存到集群配置，并继续完成这次提交。
+- **POTCAR 库查找**：依次查 vaspkit 配置（`~/.vaspkit` 的 `PBE_PATH`）、环境变量（`VASP_PP_PATH` / `PMG_VASP_PSP_DIR`）、常见位置，最后在共享目录里搜索含 `H/POTCAR` 的目录（限时、限深度）。“自动探测集群环境”和设置页新增的 **查找…** 按钮都使用它。只判断文件是否存在，不读取 POTCAR 内容。
+
+### 修复
+- 改了“POTCAR 库路径”或元素对照后重新提交仍用旧路径：拼接命令以前在生成输入时就存进了 `qf_calc.json` 和作业脚本。现在每次提交都按当前设置重新生成，并同步改好 `qf_calc.json` 与作业脚本。
+- 拼接失败会留下空的或缺元素的 POTCAR，而且下次提交会因为“已有 POTCAR”被跳过。现在先写临时文件，全部找到才替换；每次提交都重新拼接。
+- 提交失败的提示只显示第一行，“去哪里设置”的说明被截掉。现在完整显示。
+
+### 其他
+- 新增 7 项单元测试（含在 bash 里实际运行查找脚本与拼接命令）和 1 组端到端测试（复现用户场景），共 123 项单元测试与 12 组端到端测试。
+
 ## [v0.0.1] - 2026-12-15 · 首个公开版本
 
 第一次在 GitHub 开源发布。软件此前以 QuantaForge 为名在作者自己的课题里内部迭代（内部记录见 [docs/DEV-HISTORY.md](docs/DEV-HISTORY.md)），现更名为 **化境 PEScape**。
@@ -20,4 +36,5 @@
 - 旧版（QuantaForge）的设置会在首次启动时自动迁移到 `%APPDATA%\PEScape`。
 - 116 项单元测试与 11 组端到端测试。
 
-[v0.0.1]: ../../releases/tag/v0.0.1
+[v0.0.2]: https://github.com/CloudTimWhite/PEScape/releases/tag/v0.0.2
+[v0.0.1]: https://github.com/CloudTimWhite/PEScape/releases/tag/v0.0.1

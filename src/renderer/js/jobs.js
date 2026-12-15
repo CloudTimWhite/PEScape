@@ -12,6 +12,7 @@ import { mergeProfile, inferSoftware, SOFTWARE } from './calc.js';
 import { submitCommand, parseSubmitOutput, statusCommand, historyCommand, parseStatus, parseHistory, cancelCommand, gaussianScript, vaspScript, retargetScript, readJobScript } from '../../core/scheduler.js';
 import { preflight, cleanComments, checkScript, isAscii } from '../../core/ascii.js';
 import { parseEnmaxGrep, validateVaspInputs, potcarPlan } from '../../core/vasp.js';
+import { missingPotcarFiles, retargetPotcar } from '../../core/potcar.js';
 import { injectEnv } from '../../core/tools.js';
 import { parsePOSCAR, elementCounts } from '../../core/structure.js';
 import { analyzeFile } from '../../core/analyze.js';
@@ -59,6 +60,11 @@ async function inferMeta(dir, profile) {
       script: names.includes('job.sh') ? null : vaspScript(profile, { name, potcarCmd: plan.command }) };
   }
   return null;
+}
+// 找不到 POTCAR 时的说明（自动提交或用户取消时显示）
+function potcarHelp(root, names) {
+  return `超算上找不到 POTCAR：${names.join('、')}（当前 POTCAR 库路径：${root || '未填写'}）。\n`
+    + '请到“设置 → 超算服务器 → 集群配置 → POTCAR 库路径”填写正确的目录（该目录下应有 C/POTCAR、H/POTCAR 这样的子文件夹），或点旁边的“查找…”自动查找。';
 }
 export function currentCalcDir() {
   const t = state.tabs.find(x => x.id === state.active);
@@ -120,6 +126,13 @@ export async function submitDir(localDir, { auto = false, by = 'user' } = {}) {
   }
   const scriptName = meta.script || 'job.sh';
   if (!scriptText) { try { scriptText = (await api.fs.read(joinPath(localDir, scriptName))).text; } catch { toast('缺少作业脚本 ' + scriptName, 'error'); return null; } }
+  if (meta.software === 'vasp' && meta.potcar?.order?.length) {
+    const plan = potcarPlan(meta.potcar.order, { root: profile.potcarRoot, map: state.settings?.potcarMap || {} });
+    if (plan.command !== meta.potcar.command) {
+      meta = { ...meta, potcar: { ...meta.potcar, names: plan.names, command: plan.command, checkCommand: plan.checkCommand } };
+      scriptText = retargetPotcar(scriptText, plan.command);
+    }
+  }
   let files = await planFiles(localDir, meta, scriptName);
   if (!files.some(f => f.name === scriptName)) files.push({ name: scriptName, size: scriptText.length, path: joinPath(localDir, scriptName), checked: true, generated: true });
   let remoteDir = meta.remoteDir && meta.server === state.serverId ? meta.remoteDir : remoteDirFor(localDir, profile);
@@ -165,10 +178,39 @@ export async function submitDir(localDir, { auto = false, by = 'user' } = {}) {
     meta = { ...meta, remoteDir: realDir, server: sid };
     await api.fs.write(joinPath(localDir, 'qf_calc.json'), JSON.stringify(meta, null, 2) + '\n');
     if (meta.software === 'vasp' && meta.potcar) {
-      const r = await api.ssh.exec(sid, `[ -s POTCAR ] || ${meta.potcar.command}; ${meta.potcar.checkCommand}`, { cwd: realDir });
-      if (r.code !== 0 && !/ENMAX/.test(r.stdout)) {
-        throw new Error(`在超算上拼接 POTCAR 失败：${(r.stderr || '').trim().split('\n').slice(-2).join(' ')}\n请在“设置 → 集群配置”里检查 POTCAR 库路径（当前 ${profile.potcarRoot}）与元素对应的 POTCAR 名称（${meta.potcar.names.join(' ')}）。`);
+      const map = state.settings?.potcarMap || {};
+      // 每次提交都按当前设置重新拼接（先写临时文件，成功才替换），避免沿用上次失败留下的空的或缺元素的 POTCAR
+      const concat = async (plan) => {
+        const r = await api.ssh.exec(sid, `${plan.command}; echo "##QFRC $?"; ${plan.checkCommand}`, { cwd: realDir });
+        return { ok: /##QFRC 0\b/.test(r.stdout), r, g: parseEnmaxGrep(r.stdout) };
+      };
+      let plan = potcarPlan(meta.potcar.order, { root: profile.potcarRoot, map });
+      let res = await concat(plan);
+      if (!res.ok) {
+        const missing = missingPotcarFiles(res.r.stderr);
+        if (res.g.titles.length === meta.potcar.order.length) {
+          log(`按当前 POTCAR 库路径（${profile.potcarRoot}）拼接失败，沿用远程目录里已有的 POTCAR（${res.g.titles.length} 个元素）`, 'warn');
+        } else {
+          log(`超算上找不到 POTCAR：${(missing.length ? missing.map(x => x.file) : plan.names).join('、')}`, 'warn');
+          const { resolvePotcar } = await import('./potcarfix.js');
+          const root = auto ? null : await resolvePotcar({ serverId: sid, currentRoot: profile.potcarRoot, names: plan.names, missing });
+          if (!root) throw new Error(potcarHelp(profile.potcarRoot, missing.length ? missing.map(x => x.name) : plan.names));
+          log(`POTCAR 库路径已改为 ${root}（已保存到集群配置）`, 'ok');
+          profile.potcarRoot = root;
+          plan = potcarPlan(meta.potcar.order, { root, map });
+          res = await concat(plan);
+          if (!res.ok) throw new Error(`用 ${root} 拼接 POTCAR 仍然失败：${(res.r.stderr || '').trim().split('\n').slice(-2).join(' ')}`);
+          // 本地作业脚本里的拼接行也改成新路径，并重新上传
+          scriptText = retargetPotcar(scriptText, plan.command);
+          await api.fs.write(joinPath(localDir, scriptName), scriptText);
+          await uploadBatch([{ path: joinPath(localDir, scriptName), name: scriptName }], realDir);
+        }
       }
+      if (plan.command !== meta.potcar.command) {
+        meta = { ...meta, potcar: { ...meta.potcar, names: plan.names, command: plan.command, checkCommand: plan.checkCommand } };
+        await api.fs.write(joinPath(localDir, 'qf_calc.json'), JSON.stringify(meta, null, 2) + '\n');
+      }
+      const r = res.r;
       const g = parseEnmaxGrep(r.stdout);
       log(`POTCAR 已在超算上生成（${g.titles.length} 个元素，ENMAX 最大 ${g.max} eV）——内容未传回本机`, 'ok');
       if (g.titles.length !== meta.potcar.order.length) log(`警告：POTCAR 元素数 ${g.titles.length} 与 POSCAR 元素种类 ${meta.potcar.order.length} 不一致`, 'warn');
@@ -200,7 +242,7 @@ export async function submitDir(localDir, { auto = false, by = 'user' } = {}) {
     setTimeout(() => refreshJobs({ quiet: true }), 3000);
     return job;
   } catch (e) {
-    log('提交失败：' + e.message, 'error'); toast('提交失败：' + e.message.split('\n')[0], 'error', 8000);
+    log('提交失败：' + e.message, 'error'); toast('提交失败：' + (e.message.length > 600 ? e.message.slice(0, 600) + '…（完整内容见“日志”）' : e.message), 'error', 12000);
     throw e;
   }
 }

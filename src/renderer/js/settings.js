@@ -108,7 +108,7 @@ export async function openSettings(section = 'servers') {
       ...row('可执行文件', h('div', { class: 'inline' }, ...['gaussian', 'vasp_std', 'vasp_gam', 'mpirun'].map(k => { const e = F(p.exe, k, { class: 'mono', title: k }); e.placeholder = k; return e; }))),
       ...row('', h('div', { class: 'inline' }, ...['xtb', 'crest', 'multiwfn', 'formchk'].map(k => { const e = F(p.exe, k, { class: 'mono', title: k }); e.placeholder = k; return e; })), 'g16 / vasp_std / vasp_gam / mpirun（或 srun）/ xtb / crest / Multiwfn / formchk'),
       ...row('Gaussian 临时目录', F(p, 'gaussScratch', { class: 'mono' })),
-      ...row('POTCAR 库路径', F(p, 'potcarRoot', { class: 'mono' }), '超算上 PBE POTCAR 库目录（含 Fe_pv/POTCAR 等子目录）。POTCAR 只在超算上拼接，不经过本机'),
+      ...(() => { const pf = potcarField(s, p); return row('POTCAR 库路径', pf.input, h('div', {}, pf.found, '超算上 PBE POTCAR 库目录（下面是 C/POTCAR、Fe_pv/POTCAR 这样的子文件夹）。不知道在哪就点“查找…”。POTCAR 只在超算上拼接，不经过本机')); })(),
       ...row('远程工作目录', F(p, 'remoteRoot', { class: 'mono', placeholder: '留空 = 登录后进入的目录' }), '提交时在 该目录/项目名/计算名 下建文件夹（只用英文）。留空则使用上面“登录后进入的目录”，那里也没填时用登录后的主目录；每次提交时还可以在确认窗口里修改'));
     const out = h('pre', { class: 'summary hidden', style: { marginTop: '10px', maxHeight: '260px', overflow: 'auto' } });
     const actions = h('div', { class: 'site-btns' },
@@ -183,6 +183,28 @@ export async function openSettings(section = 'servers') {
       render();
       const o2 = pane.querySelector('pre.summary'); o2.classList.remove('hidden'); o2.textContent = txt; o2.scrollIntoView({ block: 'nearest' });
     } catch (e) { out.textContent = '✗ ' + e.message; }
+  }
+  // POTCAR 库路径：输入框 + “查找…”（在超算上找 vaspkit 配置、环境变量、常见位置和共享目录，只判断文件是否存在）
+  function potcarField(s, p) {
+    const inp = F(p, 'potcarRoot', { class: 'mono', style: { flex: 1 } });
+    const res = h('div', { class: 'pf-found', style: { display: 'flex', flexDirection: 'column', gap: '4px', marginBottom: '6px' } });
+    const btn = h('button', { class: 'btn sm', 'data-k': 'potcar-find', onclick: async () => {
+      btn.disabled = true; res.innerHTML = ''; res.append(h('div', { class: 'small muted' }, '连接并查找中（通常 2–30 秒）…'));
+      try {
+        const { connect, isConnected } = await import('./remote.js');
+        state.serverId = s.id;
+        if (!isConnected(s.id) && !(await connect(s.id))) { res.innerHTML = ''; res.append(h('div', { class: 'small', style: { color: 'var(--red)' } }, '连接失败，请先在上面测试连接')); return; }
+        const { findPotcarLibs } = await import('./cluster.js');
+        const libs = await findPotcarLibs(s.id);
+        res.innerHTML = '';
+        if (!libs.length) { res.append(h('div', { class: 'small' }, '没有找到 POTCAR 库。可以在终端里运行 grep PBE_PATH ~/.vaspkit 看看，或问课题组跑过 VASP 的同学。')); return; }
+        res.append(h('div', { class: 'small muted' }, `找到 ${libs.length} 个，点一下填入：`));
+        for (const l of libs) res.append(h('button', { class: 'btn sm ghost', style: { justifyContent: 'flex-start', textAlign: 'left', flexWrap: 'wrap', gap: '0 8px', height: 'auto', whiteSpace: 'normal', maxWidth: '100%', wordBreak: 'break-all' }, onclick: () => { p.potcarRoot = l.path; inp.value = l.path; res.innerHTML = ''; res.append(h('div', { class: 'small', style: { color: 'var(--green)' } }, `✓ 已填入 ${l.path}，记得点“保存”`)); } },
+          h('span', { class: 'mono' }, l.path), h('span', { class: 'small muted' }, l.label)));
+      } catch (e) { res.innerHTML = ''; res.append(h('div', { class: 'small', style: { color: 'var(--red)' } }, '查找失败：' + e.message)); }
+      finally { btn.disabled = false; }
+    } }, '查找…');
+    return { input: h('div', { class: 'inline' }, inp, btn), found: res };
   }
   // ---------- AI ----------
   function renderAI() {

@@ -2,6 +2,7 @@
 import { api } from './state.js';
 import { mergeProfile } from './calc.js';
 import { detectCommand as toolsCommand, parseDetect as parseTools, envFromDetect } from '../../core/tools.js';
+import { potcarFindScript, rankPotcarLibs } from '../../core/potcar.js';
 
 // 在登录节点上执行一组只读命令，识别调度系统、分区、核数/内存、软件模块、POTCAR 库；
 // 最后附上 xTB / CREST 检测（与“检测 / 一键安装…”窗口同一套逻辑：加载命令、安装目录、主目录、conda）
@@ -15,7 +16,8 @@ const DETECT = [
   'echo "##PBSQ"; (command -v qstat >/dev/null && qstat -Q 2>/dev/null | tail -n +3 | head -12) || true',
   'echo "##MODULES"; (module -t avail 2>&1 | grep -iE "gaussian|g16|g09|vasp|xtb|crest|multiwfn|intel|oneapi|openmpi|mpich|impi" | grep -v ":$" | head -60) || true',
   'echo "##WHICH"; for c in g16 vasp_std vasp_gam vasp_ncl xtb crest Multiwfn formchk mpirun srun; do p=$(command -v $c 2>/dev/null) && echo "$c $p"; done; true',
-  'echo "##POTCAR"; ls -d $HOME/potpaw* $HOME/*/potpaw* $HOME/*/*/potpaw* /opt/*/potpaw* /public/*/potpaw* /share/*/potpaw* /data/*/potpaw* /software/*/potpaw* 2>/dev/null | head -10; true',
+  // POTCAR 库：vaspkit 配置 → 环境变量 → 常见位置 → 在共享目录中搜索（只判断文件是否存在，不读取内容）
+  'echo "##POTCAR"; ' + potcarFindScript(),
   'echo "##CPU"; nproc 2>/dev/null; awk \'/MemTotal/{printf "%d\\n", $2/1048576}\' /proc/meminfo 2>/dev/null',
 ].join('; ');
 export const detectScript = (profile, dir = '~') => `${DETECT}; echo "##TOOLS"; (\n${toolsCommand(mergeProfile(JSON.parse(JSON.stringify(profile || {}))), dir)}\n)`;
@@ -101,8 +103,11 @@ export function parseDetect(stdout, profileIn = {}) {
     return `${LABEL[sw]}：${toolNote[sw] || (kept ? '保留你填写的加载命令' : found[sw] ? '模块 ' + found[sw] : inPath ? '已在 PATH' : '未找到（用到时请在“软件环境”里手动填写加载命令' + (sw === 'xtb' || sw === 'crest' ? '，或点“检测 / 一键安装…”' : '') + '）')}`;
   });
   notes.push(...okList);   // 每个软件一行
-  if (sec.POTCAR?.length) { p.potcarRoot = sec.POTCAR.find(x => /PBE/i.test(x) && !/LDA|PW91/i.test(x)) || sec.POTCAR[0]; notes.push('POTCAR 库：' + p.potcarRoot); }
-  else notes.push('没有找到 POTCAR 库（做 VASP 计算时请在“POTCAR 库路径”手动填写）');
+  const libs = rankPotcarLibs((sec.POTCAR || []).join('\n'));
+  if (libs.length) {
+    p.potcarRoot = libs[0].path;
+    notes.push(`POTCAR 库：${libs[0].path}（${libs[0].label}${libs.length > 1 ? `；另找到 ${libs.length - 1} 个，可在“POTCAR 库路径”旁点“查找…”切换` : ''}）`);
+  } else notes.push('没有找到 POTCAR 库（做 VASP 计算时请在“POTCAR 库路径”填写，或点旁边的“查找…”；不知道在哪可以问课题组跑过 VASP 的同学）');
   return { profile: p, notes, host: sec.HOST?.[0] || '', user: sec.HOST?.[1] || '', found, which, raw: stdout };
 }
 
@@ -110,6 +115,11 @@ export function parseDetect(stdout, profileIn = {}) {
 export async function detectCluster(serverId, profile, dir = '~') {
   const r = await api.ssh.exec(serverId, detectScript(profile, String(dir || '').trim() || '~'), { timeout: 120000 });
   return parseDetect(r.stdout, profile);
+}
+// 在超算上查找 POTCAR 库（设置页“查找…”和提交时找不到 POTCAR 时共用），返回按可信度排好的 [{ path, source, label }]
+export async function findPotcarLibs(serverId) {
+  const r = await api.ssh.exec(serverId, potcarFindScript(), { timeout: 60000 });
+  return rankPotcarLibs(r.stdout);
 }
 export async function quickInfo(serverId) {
   const r = await api.ssh.exec(serverId, 'echo "$(whoami)@$(hostname)"; uname -sr; df -h ~ 2>/dev/null | tail -1 | awk \'{print "主目录剩余空间 " $4}\'', { timeout: 30000 });

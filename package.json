@@ -1,7 +1,7 @@
 {
   "name": "pescape",
   "productName": "PEScape",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "化境 PEScape：AI 驱动的计算化学桌面工作台（Gaussian / VASP / xTB / CREST / Multiwfn 建模、输入生成、规则检查、提交到自己的超算、结果分析）",
   "main": "src/main/main.js",
   "type": "module",
