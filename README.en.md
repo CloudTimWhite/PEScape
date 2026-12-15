@@ -6,7 +6,7 @@
 
 **An AI-assisted desktop workbench for computational chemistry**
 
-[中文](README.md) · [Download v0.0.1](../../releases/latest) · [Issues](../../issues)
+[中文](README.md) · [Download latest](../../releases/latest) · [Issues](../../issues)
 
 
 </div>
@@ -32,7 +32,7 @@ I am a complete beginner – not a programmer – who got tired of the repetitiv
 
 ## Download
 
-Get `PEScape-0.0.1-portable.exe` from [Releases](../../releases/latest) (Windows 10/11 x64, no installation). If SmartScreen warns, click *More info → Run anyway* (the binary is not code-signed yet).
+Get `PEScape-<version>-portable.exe` from [Releases](../../releases/latest) (Windows 10/11 x64, no installation). If SmartScreen warns, click *More info → Run anyway* (the binary is not code-signed yet).
 
 ## Privacy
 
