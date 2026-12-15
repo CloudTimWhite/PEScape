@@ -1,0 +1,52 @@
+
+       ==============================================
+       |                                            |
+       |                 C R E S T                  |
+       |                                            |
+       |  Conformer-Rotamer Ensemble Sampling Tool  |
+       |          based on the xTB methods          |
+       |                                            |
+       ==============================================
+       Version 3.0.2, Thu Feb  1 10:00:00 UTC 2024
+
+ Command line input:
+ $ crest solute.xyz --qcg solvent.xyz --nsolv 12 --gfn2 --chrg 4 --uhf 0 --alpb water --ensemble --T 16
+
+  --qcg solvent.xyz : QCG cluster growth requested
+
+   ===================================================
+   |            Quantum Cluster Growth (QCG)          |
+   ===================================================
+
+ Solute geometry
+ molecular radius (Bohr**1):    3.17
+ Solvent geometry
+ molecular radius (Bohr**1):    2.03
+
+   ===================================================
+   |              Starting cluster growth             |
+   ===================================================
+  Size      E /Eh       De/kcal   Detot/kcal  Density
+   1   -55.12345678     -45.12     -45.12     0.7350
+   2   -60.25678901     -38.40     -83.52     0.8120
+  12  -112.98765432     -12.01    -402.33     1.0010
+
+  Growth finished after 12 solvents added.
+  Results can be found in grow directory
+
+   ===================================================
+   |          Starting Ensemble generation           |
+   ===================================================
+  Ensemble generation finished.
+  Results can be found in ensemble directory
+  Lowest energy conformer on file 'crest_best.xyz'
+  Conformers taken: 10
+  Boltz. averaged energy of final cluster:
+  G /Eh     :  -113.01234567
+  T*S /kcal :  -1.364
+
+ -----------------
+ Wall Time Summary
+ -----------------
+ CREST runtime (total)               0 d,  1 h, 12 min,  5.000 sec
+ CREST terminated normally.

@@ -1,0 +1,11 @@
+%nprocshared=16
+%mem=32GB
+%oldchk=ts.chk
+%chk=irc.chk
+#p B3LYP/def2SVP IRC=(RCFC,MaxPoints=30,StepSize=10) Geom=Check Guess=Read
+
+IRC
+
+0 1
+
+

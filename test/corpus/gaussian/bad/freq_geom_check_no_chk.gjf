@@ -1,0 +1,9 @@
+! expect: G-CHK-NEEDED G-GUESS-READ
+%nprocshared=16
+%mem=32GB
+#p B3LYP/def2SVP Freq Geom=Check Guess=Read
+
+freq
+
+0 1
+

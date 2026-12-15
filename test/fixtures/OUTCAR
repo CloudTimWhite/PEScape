@@ -1,0 +1,20 @@
+ vasp.6.4.2 20Jul23 (build Jan 01 2024) complex
+ running on   64 total cores
+ POTCAR:    PAW_PBE Pt 04Feb2005
+   NKPTS =      6   k-points in BZ     NKDIM =      6   number of bands    NBANDS=    320
+   number of dos      NEDOS =    301   number of ions     NIONS =      8
+  free  energy   TOTEN  =      -380.12345 eV
+ POSITION                                       TOTAL-FORCE (eV/Angst)
+ -----------------------------------------------------------------------------------
+      0.00000      0.00000      2.20000         0.000000      0.000000      0.120000
+      2.77190      0.00000      2.20000         0.010000      0.000000     -0.050000
+ -----------------------------------------------------------------------------------
+  free  energy   TOTEN  =      -381.94121 eV
+ POSITION                                       TOTAL-FORCE (eV/Angst)
+ -----------------------------------------------------------------------------------
+      0.00000      0.00000      2.20000         0.000000      0.000000      0.010000
+      2.77190      0.00000      2.20000         0.001000      0.000000     -0.005000
+ -----------------------------------------------------------------------------------
+ E-fermi :  -1.2345     XC(G=0):  -8.1234     alpha+bet : -5.1234
+ reached required accuracy - stopping structural energy minimisation
+ General timing and accounting informations for this job:

@@ -1,0 +1,12 @@
+%nprocshared=16
+%mem=32GB
+#p CAM-B3LYP/def2TZVP TD=(NStates=10) SCRF=(PCM,Solvent=Acetonitrile)
+
+H2CO excited states
+
+0 1
+ C        0.000000      0.000000     -0.528000
+ O        0.000000      0.000000      0.674000
+ H        0.000000      0.940000     -1.112000
+ H        0.000000     -0.940000     -1.112000
+

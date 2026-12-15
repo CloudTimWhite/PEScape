@@ -1,0 +1,6 @@
+ Entering Gaussian System, Link 0=g16
+ Gaussian 16:  ES64L-G16RevC.01  3-Jul-2019
+ SCF Done:  E(UB3LYP) =  -1500.1  A.U. after  129 cycles
+ >>>>>>>>>> Convergence criterion not met.
+ Convergence failure -- run terminated.
+ Error termination via Lnk1e in /opt/g16/l502.exe at Sun Dec 13 10:00:00 2026.

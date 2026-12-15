@@ -1,0 +1,22 @@
+! expect: G-CHK-NEEDED
+%nprocshared=16
+%mem=32GB
+%chk=a.chk
+#p B3LYP/def2SVP Opt
+
+opt
+
+0 1
+ O        0.000000      0.000000      0.117300
+ H        0.000000      0.757200     -0.469200
+ H        0.000000     -0.757200     -0.469200
+
+--Link1--
+%nprocshared=16
+%mem=32GB
+#p B3LYP/def2TZVP SP Geom=Check
+
+sp
+
+0 1
+

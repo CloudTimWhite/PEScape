@@ -1,0 +1,14 @@
+%nprocshared=16
+%mem=32GB
+#p MP2/aug-cc-pVDZ Counterpoise=2
+
+water dimer BSSE
+
+0 1 0 1 0 1
+ O(Fragment=1)   -1.551007   -0.114520    0.000000
+ H(Fragment=1)   -1.934259    0.762503    0.000000
+ H(Fragment=1)   -0.599677    0.040712    0.000000
+ O(Fragment=2)    1.350625    0.111469    0.000000
+ H(Fragment=2)    1.680398   -0.373741   -0.758561
+ H(Fragment=2)    1.680398   -0.373741    0.758561
+

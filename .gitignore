@@ -1,0 +1,26 @@
+# 依赖与构建产物（不要上传）
+node_modules/
+dist/
+dist-linux/
+src/renderer/vendor/
+*.exe
+*.zip
+*.7z
+
+# 测试临时文件
+test/e2e/tmp/
+
+# 系统 / 编辑器杂项
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.log.tmp
+
+# 本地秘密（任何情况下都不要提交）
+.env
+*.pem
+*.ppk
+id_rsa*
+settings.json

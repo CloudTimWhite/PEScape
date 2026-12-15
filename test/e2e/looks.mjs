@@ -1,0 +1,37 @@
+// 外观检查：深色 / 浅色两种主题下的主要界面截图
+import { fileURLToPath } from 'node:url';
+import { _electron as electron } from 'playwright-core';
+import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
+import { startFakeLLM } from './fake-llm.mjs';
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const out = process.env.SHOTS || '/tmp/qf-looks'; fs.mkdirSync(out, { recursive: true });
+const llm = await startFakeLLM();
+const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'qf-ud-'));
+const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'qf-proj-'));
+for (const f of fs.readdirSync(path.join(root, 'src/assets/samples'))) fs.copyFileSync(path.join(root, 'src/assets/samples', f), path.join(proj, f));
+fs.copyFileSync(path.join(root, 'test/fixtures/opt_freq.log'), path.join(proj, 'opt_freq.log'));
+fs.writeFileSync(path.join(ud, 'settings.json'), JSON.stringify({ onboarded: true, recentProjects: [proj], ui: { theme: process.env.THEME || 'dark' },
+  llm: { provider: 'custom', baseUrl: `http://127.0.0.1:${llm.port}/v1`, model: 'fake-chem-model', strongModel: 'fake-chem-model' } }));
+const app = await electron.launch({ args: [root, '--no-sandbox', '--disable-gpu'], env: { ...process.env, QF_TEST_USERDATA: ud } });
+const win = await app.firstWindow();
+const errors = []; win.on('pageerror', e => errors.push(e.message)); win.on('console', m => { if (m.type() === 'error' && !/Failed to load/.test(m.text())) errors.push(m.text()); });
+const t = process.env.THEME || 'dark';
+const shot = async (n) => { await win.waitForTimeout(700); await win.screenshot({ path: path.join(out, `${t}-${n}.png`) }); console.log('📸', t, n); };
+await win.waitForTimeout(3500);
+await shot('01-welcome');
+await win.locator('#local-tree .row', { hasText: 'Pt111_slab.vasp' }).click(); await win.waitForTimeout(1200); await shot('02-slab');
+await win.locator('#local-tree .row', { hasText: 'benzene.xyz' }).click(); await win.waitForTimeout(1200); await shot('03-benzene');
+await win.locator('#local-tree .row', { hasText: 'opt_freq.log' }).click(); await win.waitForTimeout(1500); await shot('04-result');
+await win.evaluate(() => window.__qf.openWizard({ software: 'gaussian' })); await win.waitForTimeout(1500); await shot('05-wizard');
+await win.keyboard.press('Escape');
+await win.evaluate(() => window.__qf.openBuilder({ kind: 'surface' }));
+await win.locator('.wiz-form label:text("体相") + select').selectOption('Pt');
+await win.locator('.wiz-form label:text("分子") + input').fill('CO'); await win.waitForTimeout(2500); await shot('06-builder');
+await win.keyboard.press('Escape');
+await win.locator('#chat-text').fill('帮我算水分子在水溶液中的优化和频率'); await win.keyboard.press('Enter');
+await win.locator('.confirm-card').first().waitFor({ timeout: 20000 }); await shot('07-chat');
+await win.locator('#brand').click(); await win.waitForTimeout(300); await shot('08-menu');
+await win.keyboard.press('Escape'); await win.mouse.click(800, 500);
+await win.evaluate(() => window.__qf.openSettings('ai')); await shot('09-settings-ai');
+console.log('errors:', errors.join('\n') || '无');
+await app.close(); llm.close(); process.exit(0);

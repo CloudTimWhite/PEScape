@@ -1,0 +1,20 @@
+name: 功能建议 / Feature request
+description: 想要的新功能、新软件支持、更合理的默认参数
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你遇到的问题 / 想做的事
+      placeholder: 例如：每次做 TS 都要手动写 Opt=(TS,CalcFC,NoEigenTest)……
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 希望软件怎么帮你
+  - type: textarea
+    id: refs
+    attributes:
+      label: 参考资料（可选）
+      description: 软件手册链接、文献、示例输入文件等

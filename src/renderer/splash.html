@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' qf:; script-src 'self' qf:; style-src 'self' qf: 'unsafe-inline'; img-src 'self' qf: data:; font-src 'self' qf: data:">
+<title>化境 PEScape</title>
+<!-- 启动页：主进程用透明无边框窗口显示，界面就绪后淡出。
+     ?intro=0  便携版解压时已经显示过静态启动图，跳过入场动画，只保留循环的小动画
+     ?still=1  生成便携版解压启动图（build/splash.bmp）用的静止画面：卡片铺满窗口、无动画 -->
+<style>
+@font-face { font-family: "IBM Plex Sans"; font-weight: 400; src: url(vendor/fonts/plex-sans-400.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 600; src: url(vendor/fonts/plex-sans-600.woff2) format("woff2"); }
+:root { --logo-o: #E39A47; --logo-t: #2FB3A3; --logo-c: #F3E6CE; --ink: #F3E6CE; --muted: rgba(243, 230, 206, .62); --dim: rgba(243, 230, 206, .38);
+  --ease: cubic-bezier(.2, .8, .2, 1); --font: "IBM Plex Sans", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", sans-serif; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; -webkit-user-select: none; cursor: default; font-family: var(--font); -webkit-font-smoothing: antialiased; }
+/* 玻璃卡片：半透明深色底 + 细描边 + 投影（投影画在窗口留出的 24 px 边距里） */
+.card { position: absolute; inset: 24px; border-radius: 18px; overflow: hidden; isolation: isolate; -webkit-app-region: drag;
+  background: linear-gradient(155deg, rgba(27, 35, 47, .84) 0%, rgba(16, 21, 29, .89) 55%, rgba(11, 15, 21, .92) 100%);
+  border: 1px solid rgba(243, 230, 206, .11);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, .42), 0 2px 8px rgba(0, 0, 0, .25), inset 0 1px 0 rgba(255, 255, 255, .06);
+  animation: cardIn .55s var(--ease) both; }
+.card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 3;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, 0) 38%); }
+/* 背景光晕（青 / 橙），缓慢漂移 */
+.glow { position: absolute; border-radius: 50%; filter: blur(46px); opacity: .34; z-index: -1; will-change: transform; }
+.glow.t { width: 300px; height: 230px; left: -70px; top: -80px; background: #2FB3A3; animation: drift1 11s ease-in-out infinite alternate; }
+.glow.o { width: 280px; height: 220px; right: -80px; bottom: -110px; background: #E39A47; opacity: .26; animation: drift2 13s ease-in-out infinite alternate; }
+.stage { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding-top: 38px; }
+.mark { width: 172px; height: 138px; }
+.mark svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.word { margin-top: 18px; font-size: 30px; font-weight: 600; letter-spacing: .02em; color: var(--ink); line-height: 1; animation: wordIn .9s var(--ease) .95s both; }
+.word span { color: var(--logo-o); }
+.tag { margin-top: 10px; font-size: 12.5px; letter-spacing: .32em; text-indent: .32em; color: var(--muted); animation: fadeUp .8s var(--ease) 1.15s both; }
+.foot { position: absolute; left: 22px; right: 22px; bottom: 15px; display: flex; align-items: baseline; justify-content: space-between; font-size: 11.5px; color: var(--dim); }
+.status { color: var(--muted); transition: opacity .25s; animation: fade .6s ease 1.2s both; }
+.status.swap { opacity: 0; }
+.ver { font-variant-numeric: tabular-nums; letter-spacing: .04em; animation: fade .6s ease 1.2s both; }
+/* 底部进度条：确定进度（随启动阶段推进）+ 一道流动的高光 */
+.bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(243, 230, 206, .07); overflow: hidden; }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 6%; background: linear-gradient(90deg, rgba(47, 179, 163, .55), #2FB3A3 70%, #7fe0d3); transition: width .6s var(--ease); }
+.bar b { position: absolute; top: 0; bottom: 0; width: 120px; left: -120px; background: linear-gradient(90deg, transparent, rgba(243, 230, 206, .55), transparent); animation: shine 2.2s ease-in-out .6s infinite; }
+
+/* ---- 标志的入场动画（logo.js 的部件 class） ---- */
+.qf-logo .lg-bowl, .qf-logo .lg-badge-bg { fill: var(--logo-o); }
+.qf-logo .lg-pes, .qf-logo .lg-ts { fill: var(--logo-t); }
+.qf-logo .lg-min, .qf-logo .lg-dag { fill: var(--logo-c); }
+.qf-logo .lg-curve, .qf-logo .lg-lvls, .qf-logo .lg-links, .qf-logo .lg-ts { stroke: var(--logo-c); }
+.qf-logo * { transform-box: fill-box; }
+.lg-bowl { transform-origin: 50% 0; animation: bowl .7s var(--ease) .15s both; }
+.lg-lvl { transform-origin: 50% 50%; animation: grow .45s var(--ease) both; }
+.lg-link { animation: fade .5s ease both; }
+.lg-pes { transform-origin: 50% 100%; animation: rise .8s cubic-bezier(.3, 1.25, .5, 1) .45s both; }
+.lg-curve { stroke-dasharray: 100; animation: draw 1.05s cubic-bezier(.45, 0, .25, 1) .35s both; }
+.lg-dot { transform-origin: 50% 50%; animation: pop .42s cubic-bezier(.3, 1.6, .5, 1) both; }
+.lg-badge { transform-origin: 50% 50%; animation: drop .75s cubic-bezier(.3, 1.45, .5, 1) 1.15s both; }
+.lg-ring { fill: none; stroke: var(--logo-o); stroke-width: 3; transform-origin: 50% 50%; opacity: 0; animation: ring 2.6s ease-out 1.9s infinite; }
+.lg-ball { fill: #fff8ea; filter: drop-shadow(0 0 7px rgba(255, 236, 200, .95)) drop-shadow(0 0 16px rgba(47, 179, 163, .9)); }
+.card.out { animation: cardOut .34s ease-in both; }
+
+@keyframes cardIn { from { opacity: 0; transform: translateY(10px) scale(.975); } to { opacity: 1; transform: none; } }
+@keyframes cardOut { to { opacity: 0; transform: translateY(-6px) scale(1.012); } }
+@keyframes drift1 { to { transform: translate(60px, 34px) scale(1.12); } }
+@keyframes drift2 { to { transform: translate(-70px, -26px) scale(1.08); } }
+@keyframes wordIn { from { opacity: 0; letter-spacing: .32em; transform: translateY(6px); } to { opacity: 1; letter-spacing: .02em; transform: none; } }
+@keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes shine { 0% { left: -120px; } 70%, 100% { left: 100%; } }
+@keyframes bowl { from { transform: scaleY(0); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes grow { from { transform: scaleX(0); } to { transform: none; } }
+@keyframes rise { from { transform: scaleY(0); } to { transform: none; } }
+@keyframes draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+@keyframes pop { from { transform: scale(0); } to { transform: none; } }
+@keyframes drop { from { transform: translateY(-46px); opacity: 0; } 40% { opacity: 1; } to { transform: none; opacity: 1; } }
+@keyframes ring { 0% { opacity: .55; transform: scale(1); } 100% { opacity: 0; transform: scale(1.9); } }
+
+/* 不播放入场动画（便携版解压后、系统设置了“减少动画”） */
+.no-intro .card, .no-intro .card * { animation-delay: 0s !important; }
+.no-intro .lg-bowl, .no-intro .lg-lvl, .no-intro .lg-link, .no-intro .lg-pes, .no-intro .lg-curve, .no-intro .lg-dot, .no-intro .lg-badge, .no-intro .word, .no-intro .tag, .no-intro .status, .no-intro .ver { animation: none; }
+.no-intro .card:not(.out) { animation-duration: .18s; }
+@media (prefers-reduced-motion: reduce) { .card *, .card { animation: none !important; } .lg-ball { display: none; } }
+/* 静止画面（生成 build/splash.bmp）：卡片铺满窗口，与之后的启动窗口卡片位置大小一致 */
+.still .card { inset: 0; border-radius: 0; border: 0; box-shadow: none; background: linear-gradient(155deg, #1b232f 0%, #10151d 55%, #0b0f15 100%); }
+.still .card, .still .card * { animation: none !important; }
+.still .lg-ball, .still .lg-ring, .still .bar b { display: none; }
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <div class="glow t"></div><div class="glow o"></div>
+  <div class="stage">
+    <div class="mark" id="mark"></div>
+    <div class="word">化境 <span>PEScape</span></div>
+    <div class="tag">计算化学 · AI 工作台</div>
+  </div>
+  <div class="foot"><span class="status" id="status">正在启动…</span><span class="ver" id="ver"></span></div>
+  <div class="bar"><i id="fill"></i><b></b></div>
+</div>
+<script type="module" src="js/splash.js"></script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+name: 问题反馈 / Bug report
+description: 软件出错、结果不对、用起来不顺手
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        谢谢反馈！⚠️ 提交前请删掉截图和日志里的**服务器地址、用户名、密码、API 密钥和未发表的结构**。
+  - type: input
+    id: version
+    attributes:
+      label: 软件版本
+      description: 左上角菜单 → 关于，或状态栏右下角
+      placeholder: v0.0.1
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 哪个功能
+      multiple: true
+      options: [建模, Gaussian 输入, VASP 输入, xTB / CREST, Multiwfn, AI 助手, 输入检查（规则）, 超算连接 / 提交, 作业巡检, 结果分析, 安装 / 启动, 其他]
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎么复现
+      placeholder: |
+        1. 打开……
+        2. 点击……
+        3. 出现……
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望的结果 vs 实际的结果
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: 环境（可选）
+      placeholder: Windows 11；超算调度系统 Slurm；Gaussian 16 C.01；AI 服务商 DeepSeek……
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截图 / 日志（请先脱敏）

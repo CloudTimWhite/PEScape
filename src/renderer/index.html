@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' qf: data: blob:; script-src 'self' qf: 'unsafe-eval' blob:; style-src 'self' qf: 'unsafe-inline'; img-src 'self' qf: data: blob:; font-src 'self' qf: data:; worker-src 'self' qf: blob: data:; connect-src 'self' qf:">
+<title>化境 PEScape</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="vendor/xterm/xterm.css">
+<script src="vendor/3dmol/3Dmol-min.js"></script>
+<script src="vendor/xterm/xterm.js"></script>
+<script src="vendor/xterm/addon-fit.js"></script>
+<script src="vendor/monaco/vs/loader.js"></script>
+</head>
+<body>
+<div id="app">
+  <div id="toolbar">
+    <div class="brand" id="brand" title="菜单（Alt）"><span class="brand-mark"></span>化境 PEScape<span class="caret">▾</span></div>
+    <span class="crumb" id="proj-name">未打开项目</span>
+    <span class="tb-sep"></span>
+    <button class="tb-btn" id="tb-open" title="打开项目文件夹（Ctrl+O）"></button>
+    <button class="tb-btn" id="tb-build" title="新建结构（Ctrl+Shift+N）"></button>
+    <button class="tb-btn" id="tb-new" title="新建计算（Ctrl+N）"></button>
+    <button class="tb-btn" id="tb-validate" title="校验当前文件（F7）"></button>
+    <button class="tb-btn" id="tb-analyze" title="分析当前结果（F8）"></button>
+    <button class="tb-btn primary" id="tb-submit" title="提交当前计算目录到超算"></button>
+    <div class="spacer"></div>
+    <span class="pill" id="tb-conn" title="超算连接"><span class="dot"></span><span>未连接</span></span>
+    <button class="icon-btn" id="tb-theme" title="切换深色 / 浅色"></button>
+    <button class="icon-btn" id="tb-settings" title="设置（Ctrl+,）"></button>
+  </div>
+  <div id="main">
+    <div id="activity"></div>
+    <div id="sidebar">
+      <div class="pane" id="local-pane">
+        <div class="pane-head"><span class="title" id="local-title">资源管理器</span><span id="local-actions"></span></div>
+        <div class="pane-body" id="local-tree"></div>
+      </div>
+      <div class="gutter-h" id="gut-side"></div>
+      <div class="pane" id="remote-pane">
+        <div class="pane-head"><span class="title">远程 · <span id="remote-title">未连接</span></span><span id="remote-actions"></span></div>
+        <div class="remote-bar"><select id="srv-select"></select><button class="btn sm" id="srv-connect">连接</button></div>
+        <div class="pathbar"><button class="icon-btn" id="rp-up" title="上一级"></button><button class="icon-btn" id="rp-home" title="主目录"></button><input type="text" id="rp-path" spellcheck="false"><button class="icon-btn" id="rp-refresh" title="刷新"></button></div>
+        <div class="pane-body" id="remote-list"></div>
+        <div class="transfers hidden" id="transfers"></div>
+      </div>
+    </div>
+    <div class="gutter" id="gut-left"></div>
+    <div id="center">
+      <div id="editor-area">
+        <div id="tabs"></div>
+        <div id="edit-strip" class="hidden"></div>
+        <div id="edit-row">
+          <div id="views">
+            <div class="view" id="welcome"></div>
+            <div class="view hidden" id="struct-view">
+              <div id="struct-split">
+                <div id="viewer-wrap">
+                  <div class="viewer-tools" id="viewer-tools"></div>
+                  <div id="viewer-canvas"><div id="viewer3d"></div></div>
+                  <div id="frame-slot"></div>
+                  <div class="viewer-msg hidden" id="viewer-msg"></div>
+                  <div class="viewer-info" id="viewer-info"></div>
+                </div>
+                <div class="gutter" id="gut-struct"></div>
+                <div id="struct-editor-slot" class="ed-slot"></div>
+              </div>
+            </div>
+            <div class="view hidden" id="text-view"><div id="text-editor-slot" class="ed-slot"></div></div>
+            <div class="view hidden" id="result-view"></div>
+          </div>
+          <div class="gutter hidden" id="gut-insp"></div>
+          <div id="inspector" class="hidden"></div>
+        </div>
+        <div id="monaco-host" style="display:none"></div>
+        <div id="diff-host" style="display:none"></div>
+      </div>
+      <div class="gutter-h" id="gut-panel"></div>
+      <div id="panel">
+        <div id="panel-tabs"></div>
+        <div id="panel-body">
+          <div class="pview" id="jobs-view"></div>
+          <div class="pview hidden" id="term-view"><div id="term-host" style="position:absolute;inset:0"></div></div>
+          <div class="pview hidden" id="log-view"></div>
+          <div class="pview hidden" id="problems-view"></div>
+        </div>
+      </div>
+    </div>
+    <div class="gutter" id="gut-right"></div>
+    <div id="chat">
+      <div id="chat-head"><span class="title" id="chat-title" title="新对话">新对话</span><div class="seg" id="chat-mode"><button data-m="fast" class="on">快速</button><button data-m="strong">深度</button></div><button class="icon-btn" id="chat-hist" title="历史对话（切换 / 重命名 / 删除）"><span class="cnt hidden" id="chat-count"></span></button><button class="icon-btn" id="chat-clear" title="新对话（之前的对话会保留在历史中）"></button></div>
+      <div id="chat-ctx"></div>
+      <div id="chat-msgs"></div>
+      <div id="chat-quick"></div>
+      <div id="chat-input"><div class="box"><textarea id="chat-text" rows="2" placeholder="描述你想算什么。把左侧文件或上方标签页拖进来即可引用（也可输入 @），Enter 发送，Shift+Enter 换行"></textarea>
+        <div class="row2"><span class="grow" id="chat-hint">AI 生成内容会在文件注释中标识；写文件和提交作业前都会请你确认</span><button class="btn sm primary" id="chat-send">发送</button></div></div></div>
+    </div>
+  </div>
+  <div id="statusbar"></div>
+</div>
+<div class="toast-wrap" id="toasts"></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

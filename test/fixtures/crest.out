@@ -1,0 +1,78 @@
+
+       ==============================================
+       |                                            |
+       |                 C R E S T                  |
+       |                                            |
+       |  Conformer-Rotamer Ensemble Sampling Tool  |
+       |          based on the xTB methods          |
+       |                                            |
+       ==============================================
+       Version 3.0.2, Thu Feb  1 10:00:00 UTC 2024
+       commit (abcdef) compiled by 'runner@host'
+
+   Cite work conducted with this code as
+
+ Command line input:
+ $ crest mol.xyz --gfn2 --chrg 0 --uhf 0 --alpb water --ewin 6 -T 16
+
+  -gfn2 : Use of GFN2-xTB requested.
+  --chrg 0
+  --alpb water : implicit solvation
+
+ -------------------------
+ xTB Geometry Optimization
+ -------------------------
+ Geometry successfully optimized.
+
+------------------------------------------------
+Generating MTD length from a flexibility measure
+------------------------------------------------
+ Calculating WBOs... done.
+ Calculating NCI flexibility... done.
+     covalent flexibility measure :   0.412
+ non-covalent flexibility measure :   0.833
+ flexibility measure :   0.446
+ t(MTD) / ps    :     5.0
+ Σ(t(MTD)) / ps :    70.0 (14 MTDs)
+
+ ========================================
+ |     Final Geometry Optimization      |
+ ========================================
+ Optimizing all 45 structures from file "crest_rotamers_4.xyz" ...
+ done.
+ Running CREGEN...
+ input  file name : crest_rotamers_5.xyz
+ output file name : crest_rotamers_6.xyz
+ number of atoms                :   9
+ number of points on xyz files  :   45
+ RMSD threshold                 :   0.1250
+ Bconst threshold               :   0.0100
+ population threshold           :   0.0500
+ # fragment in coord            :     1
+ # bonds in reference structure :     8
+ number of reliable points      :    45
+ sorting energy window (EWIN)   :    6.0000 / kcal*mol⁻¹
+ reference state Etot           :  -11.383927920000
+ number of doubles removed by rot/RMSD         :          39
+ total number unique points considered further :           6
+       Erel/kcal        Etot weight/tot  conformer     set   degen     origin
+       1   0.000   -11.38393    0.39771    0.79496       1       2     mtd4
+       2   0.001   -11.38393    0.39725                                mtd2
+       3   0.734   -11.38276    0.11538    0.11538       2       1     mtd6
+       4   1.102   -11.38218    0.06220    0.08966       3       2     mtd1
+       5   1.115   -11.38216    0.02746                                gc
+       6   2.433   -11.38005    0.00000    0.00000       4       1     mtd3
+T /K                                  :   298.15
+E lowest                              :   -11.38393
+ensemble average energy (kcal)        :    0.215
+ensemble entropy (J/mol K, cal/mol K) :   10.412    2.489
+ensemble free energy (kcal/mol)       :   -0.742
+population of lowest in %             :   79.496
+ number of unique conformers for further calc            4
+ list of relative energies saved as "crest.energies"
+
+ -----------------
+ Wall Time Summary
+ -----------------
+ CREST runtime (total)               0 d,  0 h,  3 min, 12.345 sec
+ CREST terminated normally.

@@ -1,0 +1,50 @@
+ Entering Gaussian System, Link 0=g16
+ ******************************************
+ Gaussian 16:  ES64L-G16RevC.01  3-Jul-2019
+ ******************************************
+ -------------------------------
+ #p B3LYP/6-31G(d) Opt Freq
+ -------------------------------
+ Charge =  0 Multiplicity = 1
+                          Standard orientation:
+ ---------------------------------------------------------------------
+ Center     Atomic      Atomic             Coordinates (Angstroms)
+ Number     Number       Type             X           Y           Z
+ ---------------------------------------------------------------------
+      1          8           0        0.000000    0.000000    0.119000
+      2          1           0        0.000000    0.760000   -0.476000
+      3          1           0        0.000000   -0.760000   -0.476000
+ ---------------------------------------------------------------------
+ Standard basis: 6-31G(d) (6D, 7F)
+ SCF Done:  E(RB3LYP) =  -76.4089511234     A.U. after   10 cycles
+         Item               Value     Threshold  Converged?
+ Maximum Force            0.012000     0.000450     NO
+ RMS     Force            0.008000     0.000300     NO
+ Maximum Displacement     0.020000     0.001800     NO
+ RMS     Displacement     0.015000     0.001200     NO
+                          Standard orientation:
+ ---------------------------------------------------------------------
+ Center     Atomic      Atomic             Coordinates (Angstroms)
+ Number     Number       Type             X           Y           Z
+ ---------------------------------------------------------------------
+      1          8           0        0.000000    0.000000    0.117300
+      2          1           0        0.000000    0.757200   -0.469200
+      3          1           0        0.000000   -0.757200   -0.469200
+ ---------------------------------------------------------------------
+ SCF Done:  E(RB3LYP) =  -76.4089700000     A.U. after    8 cycles
+         Item               Value     Threshold  Converged?
+ Maximum Force            0.000100     0.000450     YES
+ RMS     Force            0.000080     0.000300     YES
+ Maximum Displacement     0.000500     0.001800     YES
+ RMS     Displacement     0.000300     0.001200     YES
+ Optimization completed.
+    -- Stationary point found.
+ Normal termination of Gaussian 16 at Sun Dec 13 10:00:00 2026.
+ Frequencies --   1713.1234              3727.5678              3849.0001
+ IR Inten    --     70.1234                2.3456                45.6789
+ Zero-point correction=                           0.021150 (Hartree/Particle)
+ Thermal correction to Gibbs Free Energy=         0.003680
+ Sum of electronic and zero-point Energies=            -76.387820
+ Sum of electronic and thermal Enthalpies=             -76.383991
+ Sum of electronic and thermal Free Energies=          -76.405290
+ Normal termination of Gaussian 16 at Sun Dec 13 10:01:00 2026.

@@ -1,0 +1,19 @@
+! expect: G-ECP-MISSING
+%nprocshared=16
+%mem=32GB
+#p B3LYP/Gen Opt
+
+PtCO
+
+0 1
+ Pt       0.000000      0.000000      0.000000
+ C        0.000000      0.000000      1.900000
+ O        0.000000      0.000000      3.050000
+
+C O 0
+6-31G(d)
+****
+Pt 0
+LANL2DZ
+****
+

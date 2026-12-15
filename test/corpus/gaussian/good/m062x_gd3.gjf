@@ -1,0 +1,12 @@
+%nprocshared=16
+%mem=32GB
+#p M062X/def2TZVP Opt Freq EmpiricalDispersion=GD3 SCRF=(SMD,Solvent=n,n-DiMethylFormamide)
+
+m062x
+
+0 1
+ C        0.000000      0.000000     -0.528000
+ O        0.000000      0.000000      0.674000
+ H        0.000000      0.940000     -1.112000
+ H        0.000000     -0.940000     -1.112000
+
