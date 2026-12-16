@@ -9,10 +9,13 @@ import { detectCommand, parseDetect, profilePatch, describe } from '../src/core/
 import { pickAsset, localPackage } from '../src/main/tools.js';
 import { runMultiwfn, checkMultiwfn } from '../src/main/local.js';
 
+// 下面标了 { skip: WIN } 的测试要用 bash 模拟 Linux 超算（假程序、chmod、Linux 路径），Windows 上跳过；Ubuntu 上的 CI 会完整运行
+const WIN = process.platform === 'win32' ? '需要 Linux bash 模拟超算，Windows 上跳过' : false;
+
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'qf-tools-'));
 const exe = (p, body) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, '#!/bin/bash\n' + body); fs.chmodSync(p, 0o755); };
 
-test('检测：环境里没有、安装目录里有；找到但无法运行时给出原因', () => {
+test('检测：环境里没有、安装目录里有；找到但无法运行时给出原因', { skip: WIN }, () => {
   const D = tmp();
   exe(path.join(D, 'xtb-6.7.1/xtb-dist/bin/xtb'), 'echo "      * xtb version 6.7.1 (edcfbbe) compiled by"\n');
   exe(path.join(D, 'crest-3.0.2/crest/crest'), "printf '%s\\n' \"/lib64/libc.so.6: version \\\`GLIBC_2.34' not found\" >&2; exit 1\n");
@@ -31,7 +34,7 @@ test('检测：环境里没有、安装目录里有；找到但无法运行时�
   assert.deepEqual(fs.readdirSync(D).sort(), ['crest-3.0.2', 'xtb-6.7.1']);
 });
 
-test('检测：加载命令（export PATH）之后能找到；~ 展开为主目录', () => {
+test('检测：加载命令（export PATH）之后能找到；~ 展开为主目录', { skip: WIN }, () => {
   const D = tmp();
   exe(path.join(D, 'bin/xtb'), 'echo "xtb version 6.6.1"\n');
   const prof = { modules: { xtb: `export PATH=${D}/bin:$PATH`, crest: '' }, exe: { xtb: 'xtb', crest: 'crest-not-in-path-qf' } };
@@ -70,7 +73,7 @@ test('GitHub 发布包选择：xtb 选 Linux x86_64，crest 默认 Intel 版、�
   assert.throws(() => localPackage(path.join(d)), /不是文件/);
 });
 
-test('本机 Multiwfn：只运行名为 Multiwfn 的程序；命令序列从标准输入读入，输出写入 multiwfn.out', async () => {
+test('本机 Multiwfn：只运行名为 Multiwfn 的程序；命令序列从标准输入读入，输出写入 multiwfn.out', { skip: WIN }, async () => {
   const d = tmp();
   const bin = path.join(d, 'bin', 'Multiwfn');
   exe(bin, 'echo " Multiwfn -- A Multifunctional Wavefunction Analyzer"\necho " Version 3.8(dev), release date: 2025"\necho "args: $*"\necho "path: $Multiwfnpath"\nwhile read -r l; do echo "cmd: $l"; done\necho " Atom    1(O )   Hirshfeld charge:   -0.3300"\n');

@@ -1,6 +1,6 @@
 # 第三方组件声明
 
-化境 PEScape（以 MIT 许可证发布）使用了以下开源组件。各组件的许可证原文随源码和安装包一起分发：安装包内见 `resources/app.asar` 中的 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`LICENSES/`、`node_modules/<包名>/LICENSE` 与 `src/renderer/vendor/*/LICENSE*`（Monaco Editor 自带的第三方声明见 `src/renderer/vendor/monaco/ThirdPartyNotices.txt`）；Electron 与 Chromium 的声明见安装目录下的 `LICENSE.electron.txt` 与 `LICENSES.chromium.html`。
+化境 PEScape（自 v0.0.3 起以 GPL-3.0-or-later 发布；v0.0.2 及以前为 MIT）使用了以下开源组件。各组件的许可证原文随源码和安装包一起分发：安装包内见 `resources/app.asar` 中的 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`LICENSES/`、`node_modules/<包名>/LICENSE` 与 `src/renderer/vendor/*/LICENSE*`（Monaco Editor 自带的第三方声明见 `src/renderer/vendor/monaco/ThirdPartyNotices.txt`）；Electron 与 Chromium 的声明见安装目录下的 `LICENSE.electron.txt` 与 `LICENSES.chromium.html`。
 
 | 组件 | 用途 | 许可证 |
 |---|---|---|

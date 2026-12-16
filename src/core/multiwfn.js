@@ -1,3 +1,5 @@
+// Windows 上换行可能是 CRLF（\r\n）：解析前统一成 \n
+const toLF = (t) => String(t ?? '').replace(/\r\n?/g, '\n');
 // Multiwfn：分析配方（命令序列）、作业生成、结果解析
 // Multiwfn 是交互式菜单程序，这里用"输入重定向"批量运行。菜单编号随版本可能变化：
 // verified=true 的配方是社区最常用的写法；其他配方请先在终端里交互运行一次核对编号，再保存为自定义配方。
@@ -32,6 +34,7 @@ export function buildMultiwfnJob({ recipe = 'adch', wavefunction = 'job.fchk', c
 }
 
 export function parseMultiwfnOutput(text) {
+  text = toLF(text);
   const r = { charges: [], bondOrders: [], errors: [], warnings: [], surface: {}, normal: true };
   // 通用电荷行：" Atom    1(C )   Hirshfeld charge:   -0.123456" / " Atom    1(C ):   -0.1234" / "Corrected charge"
   const byAtom = new Map();

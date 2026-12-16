@@ -9,7 +9,7 @@
 //   GNU Lesser General Public License as published by the Free Software Foundation; either
 //   version 2.1 of the License, or (at your option) any later version. See LICENSES/LGPL-2.1.txt.
 //
-// 本项目其余代码以 MIT 许可证发布（见根目录 LICENSE）；本文件单独保持 LGPL-2.1-or-later。
+// 本项目其余代码以 GPL-3.0-or-later 发布（见根目录 LICENSE）；本文件单独保持 LGPL-2.1-or-later（与 GPL-3.0 兼容）。
 import { add, scale, sub, dot } from './structure.js';
 
 export const pyMod = (a, b) => a - b * Math.floor(a / b);

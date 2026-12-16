@@ -1,5 +1,6 @@
-# 行尾规则：仓库里统一存 LF；Windows 批处理在任何系统上检出都用 CRLF（cmd 需要 CRLF）
-* text=auto
+# 行尾规则：仓库里统一存 LF，在 Windows 上检出也保持 LF（测试用的日志样例、脚本都按 LF 写）；
+# 只有 Windows 批处理在任何系统上检出都用 CRLF（cmd 需要 CRLF）
+* text=auto eol=lf
 *.bat text eol=crlf
 *.cmd text eol=crlf
 

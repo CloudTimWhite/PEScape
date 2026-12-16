@@ -6,7 +6,7 @@
   "main": "src/main/main.js",
   "type": "module",
   "author": "PEScape contributors",
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "scripts": {
     "start": "node scripts/copy-vendor.mjs && electron .",
     "test": "node scripts/run-tests.mjs",

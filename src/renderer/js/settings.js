@@ -327,7 +327,9 @@ export async function openSettings(section = 'servers') {
         h('li', {}, 'AI 生成的参数可能有误，请核对后再提交；计算结果的科学正确性由使用者负责。'),
         h('li', {}, '本软件的大部分代码由 Anthropic 的 AI 助手 Claude 在作者指导下编写；本项目与 Anthropic 没有隶属或背书关系。')),
       h('h4', {}, '开源许可'),
-      h('p', {}, '以 MIT 许可证开源（src/core/ase-surface.js 改写自 ASE，保持 LGPL-2.1-or-later）。许可证原文与第三方声明随安装包分发：LICENSE、THIRD_PARTY_NOTICES.md、LICENSES/。'),
+      h('p', { style: { lineHeight: 1.7 } }, '化境 PEScape　Copyright (C) 2026 CloudTimWhite'),
+      h('p', { style: { lineHeight: 1.7 } }, '本程序是自由软件：你可以按自由软件基金会发布的 GNU 通用公共许可证（GPL）第 3 版或（由你选择）任何更新的版本再分发和 / 或修改它（GPL-3.0-or-later）。发布本程序是希望它有用，但不提供任何担保，甚至不包括适销性或特定用途适用性的默示担保，详见 GPL 原文。'),
+      h('p', { style: { lineHeight: 1.7 } }, 'GPL 原文随安装包分发（LICENSE），也可在 https://www.gnu.org/licenses/gpl-3.0.html 查看；源代码见 https://github.com/CloudTimWhite/PEScape 。src/core/ase-surface.js 改写自 ASE，保持 LGPL-2.1-or-later；第三方声明见 THIRD_PARTY_NOTICES.md 与 LICENSES/。v0.0.2 及以前的版本以 MIT 许可证发布。'),
       h('h4', {}, '第三方组件'),
       h('pre', { class: 'summary' }, ['Electron / Chromium — MIT / BSD 等', 'Monaco Editor — MIT', '3Dmol.js — BSD-3-Clause', 'openchemlib — BSD-3-Clause', 'xterm.js — MIT', 'ssh2 — MIT（依赖 asn1、bcrypt-pbkdf、tweetnacl、safer-buffer）', 'ASE 表面基矢算法 — LGPL-2.1-or-later', 'IBM Plex Sans / Mono 字体 — SIL OFL 1.1'].join('\n')),
       h('p', { class: 'muted' }, `数据目录：${state.info?.userData || ''}`));

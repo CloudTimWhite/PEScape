@@ -5,6 +5,8 @@ import { VASP_FUNCTIONALS } from './catalog.js';
 import { VASP_RECOMMENDED_POTCAR, isTransitionMetal, isLanthanide, isMetal, defaultMagmom, Z } from './elements.js';
 import { toAscii } from './ascii.js';
 import { formula } from './structure.js';
+// Windows 上换行可能是 CRLF（\r\n）：解析前统一成 \n
+const toLF = (t) => String(t ?? '').replace(/\r\n?/g, '\n');
 
 export const TASKS = {
   relax: { label: '结构弛豫（含晶胞）' },
@@ -200,6 +202,7 @@ function line(k, v, c) {
 }
 
 export function parseINCAR(text) {
+  text = toLF(text);
   const tags = {}; const lines = {};
   text.replace(/\r/g, '').split('\n').forEach((raw, idx) => {
     const body = raw.replace(/[#!].*$/, '');
@@ -222,6 +225,7 @@ export function potcarPlan(order, { root = '$HOME/potpaw_PBE', map = {} } = {}) 
 }
 // 解析 "grep TITEL|ENMAX" 的输出（只取数值，不保存其他内容）
 export function parseEnmaxGrep(text) {
+  text = toLF(text);
   const enmax = [...text.matchAll(/ENMAX\s*=\s*([\d.]+)/g)].map(m => +m[1]);
   const titles = [...text.matchAll(/TITEL\s*=\s*(.+)/g)].map(m => m[1].trim());
   return { enmax, titles, max: enmax.length ? Math.max(...enmax) : null };
@@ -319,6 +323,7 @@ export function validateVaspInputs(files, { enmaxMax = null, cores = null, potca
 
 // ---------- 结果解析 ----------
 export function parseOSZICAR(text) {
+  text = toLF(text);
   const steps = [], md = [], elec = [];
   let cur = 0;
   for (const line of text.split(/\r?\n/)) {
@@ -332,6 +337,7 @@ export function parseOSZICAR(text) {
   return { steps, md };
 }
 export function parseOUTCAR(text) {
+  text = toLF(text);
   const r = { toten: [], converged: /reached required accuracy/.test(text), finished: /General timing and accounting/.test(text),
     efermi: null, nkpts: null, nions: null, version: null, cores: null, maxForce: [] };
   for (const m of text.matchAll(/free\s+energy\s+TOTEN\s*=\s*(-?[\d.]+)/g)) r.toten.push(+m[1]);
@@ -350,6 +356,7 @@ export function parseOUTCAR(text) {
   return r;
 }
 export function parseDOSCAR(text) {
+  text = toLF(text);
   const L = text.replace(/\r/g, '').split('\n');
   const hdr = (L[5] || '').trim().split(/\s+/).map(Number);
   const nedos = hdr[2], efermi = hdr[3];
@@ -384,6 +391,7 @@ const VASP_ERRORS = [
   { re: /WARNING: CNORMN: search vector ill defined/i, title: 'CNORMN 搜索方向病态', fix: 'IBRION=1 或减小 POTIM；从 CONTCAR 续算' },
 ];
 export function diagnoseVasp({ outcar = '', oszicar = '', stdout = '', incar = '' } = {}) {
+  outcar = toLF(outcar); oszicar = toLF(oszicar); stdout = toLF(stdout); incar = toLF(incar);
   const all = [outcar, stdout].join('\n');
   const out = [];
   for (const e of VASP_ERRORS) if (e.re.test(all)) out.push({ level: e.level || 'error', title: e.title, fix: e.fix });

@@ -28,7 +28,7 @@ const packed = (name) => files.has(`/node_modules/${name}/package.json`)
   || fs.existsSync(path.join(unpacked, 'resources', 'app.asar.unpacked', 'node_modules', name, 'package.json'));
 const missing = runtimeDeps().filter(n => !packed(n));
 for (const f of ['/package.json', '/src/main/main.js', '/src/renderer/index.html',
-  // 许可证文本必须随安装包分发（MIT 署名、LGPL 原文、第三方声明）
+  // 许可证文本必须随安装包分发（GPL-3.0 原文、LGPL 原文、第三方声明）
   '/LICENSE', '/THIRD_PARTY_NOTICES.md', '/LICENSES/LGPL-2.1.txt', '/src/renderer/vendor/monaco/ThirdPartyNotices.txt']) if (!files.has(f)) missing.push(f);
 if (missing.length) {
   console.error('✗ 安装包缺少运行时文件：', missing.join(', '));

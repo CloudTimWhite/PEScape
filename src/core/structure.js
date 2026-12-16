@@ -1,5 +1,7 @@
 // 结构读写与几何工具：xyz / gjf / POSCAR(CONTCAR) / CIF / Gaussian log 最终结构
 import { normalizeSymbol, Z, rcov, mass, SYMBOLS as SYM_LIST } from './elements.js';
+// Windows 上换行可能是 CRLF（\r\n）：解析前统一成 \n
+const toLF = (t) => String(t ?? '').replace(/\r\n?/g, '\n');
 
 // ---------- 线性代数 ----------
 export const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -102,6 +104,7 @@ export function closeContacts(s, factor = 0.6) {
 
 // ---------- 格式识别 ----------
 export function detectFormat(name = '', text = '') {
+  text = toLF(text);
   const n = name.toLowerCase();
   const base = n.split(/[\\/]/).pop();
   if (/\.(xyz)$/.test(n)) return 'xyz';
@@ -120,6 +123,7 @@ export function detectFormat(name = '', text = '') {
 
 // ---------- XYZ ----------
 export function parseXYZ(text, { allFrames = false } = {}) {
+  text = toLF(text);
   const lines = text.split(/\r?\n/);
   const frames = [];
   let i = 0;
@@ -167,6 +171,7 @@ const f = (v, w = 14, p = 8) => Number(v).toFixed(p).padStart(w);
 // Gaussian 虚原子：Bq、X（dummy），或 “元素-Bq” 写法的鬼原子
 export const isGhostToken = (t) => { const b = String(t || '').replace(/\(.*\)/, ''); return /^(bq|x)\d*$/i.test(b) || /-bq$/i.test(b); };
 export function parseGJF(text) {
+  text = toLF(text);
   // Gaussian 允许以 ! 开头的注释行（本软件的 [AI 生成] 标识就写在这里）
   const lines = text.replace(/\r/g, '').split('\n').filter(l => !/^\s*!/.test(l));
   let i = 0;
@@ -309,6 +314,7 @@ function parseSymop(op) {
   });
 }
 export function parseCIF(text) {
+  text = toLF(text);
   const lines = text.replace(/\r/g, '').split('\n');
   const kv = {};
   const loops = [];
@@ -378,6 +384,7 @@ export function parseCIF(text) {
 // ---------- Gaussian 格式化检查点 .fchk：原子序数 + 当前笛卡尔坐标（Bohr） ----------
 const BOHR = 0.529177210903;
 export function parseFCHK(text) {
+  text = toLF(text);
   const arr = (name) => {
     const m = text.match(new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s+([IR])\\s+N=\\s*(\\d+)\\s*$', 'm'));
     if (!m) return null;
@@ -396,6 +403,7 @@ export function parseFCHK(text) {
 }
 // ---------- Gaussian cube：原子（Bohr，或 N<0 时为 Å）与格点头信息 ----------
 export function parseCubeAtoms(text) {
+  text = toLF(text);
   const L = text.split(/\r?\n/);
   const h3 = (L[2] || '').trim().split(/\s+/).map(Number);
   let nat = h3[0]; const ang = [3, 4, 5].some(i => +(L[i] || '').trim().split(/\s+/)[0] < 0);
@@ -411,6 +419,7 @@ const SYMBOLS_BY_Z = (z) => normalizeSymbol(String(SYM_LIST[Math.round(z)] || 'X
 
 // ---------- Gaussian log：最终（或全部）几何 ----------
 export function parseGaussianLogGeometries(text) {
+  text = toLF(text);
   const out = [];
   const re = /(Standard orientation|Input orientation):\s*\n[-\s]+\n.*\n.*\n[-\s]+\n([\s\S]*?)\n\s*-{10,}/g;
   let m;
@@ -429,6 +438,7 @@ export function parseGaussianLogGeometries(text) {
 
 // ---------- MOL / SDF（V2000）与 PDB ----------
 export function parseMOL(text) {
+  text = toLF(text);
   const L = text.replace(/\r/g, '').split('\n');
   const title = (L[0] || '').trim();
   const cnt = L[3] || '';
@@ -457,6 +467,7 @@ export function parseMOL(text) {
   return s;
 }
 export function parsePDB(text) {
+  text = toLF(text);
   const atoms = [];
   let lat = null;
   for (const l of text.split(/\r?\n/)) {
@@ -474,6 +485,7 @@ export function parsePDB(text) {
 
 // ---------- 统一读取 ----------
 export function parseStructure(name, text) {
+  text = toLF(text);
   if (/\.(fchk|fch)$/i.test(name)) return parseFCHK(text);
   if (/\.(cub|cube)$/i.test(name)) return parseCubeAtoms(text).structure;
   const fmt = detectFormat(name, text);

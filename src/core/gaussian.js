@@ -3,6 +3,8 @@ import { electronCount, formula, makeStructure } from './structure.js';
 import { toAscii } from './ascii.js';
 import { normalizeRoute } from './gjf.js';
 import { GAUSSIAN_METHODS, GAUSSIAN_BASIS, GAUSSIAN_SOLVENTS, methodInfo, methodBasisToken } from './catalog.js';
+// Windows 上换行可能是 CRLF（\r\n）：解析前统一成 \n
+const toLF = (t) => String(t ?? '').replace(/\r\n?/g, '\n');
 // 输入检查在规则库里（src/core/rules/gaussian.js）；路由行 / 布局工具在 gjf.js。这里重新导出，保持原有的导入路径可用
 export { validateGaussianInput } from './rules/gaussian.js';
 export { gjfLayout, normalizeRoute, splitRoute, parseRoute } from './gjf.js';
@@ -69,6 +71,7 @@ export function defaultTitle(structure, o = {}, jt = JOB_TYPES[o.job] || {}) {
 
 // ---------- 日志解析 ----------
 export function parseGaussianLog(text) {
+  text = toLF(text);
   const r = { normal: 0, error: null, scf: [], method: '', basis: '', optSteps: [], converged: false, freqs: [], nImag: 0,
     thermo: {}, excited: [], ir: [], route: '', charge: null, multiplicity: null, finalEnergy: null, warnings: [] };
   const rt = text.match(/\n\s*#([\s\S]*?)\n\s*-{5,}/);
@@ -129,6 +132,7 @@ const GAUSSIAN_ERRORS = [
   { re: /Illegal ITpye or MSymb/i, link: 'l301', title: '基组段/赝势段格式错误', fix: '检查 GenECP 段落的格式与 **** 分隔符' },
 ];
 export function diagnoseGaussianLog(text) {
+  text = toLF(text);
   const p = parseGaussianLog(text);
   const out = [];
   for (const e of GAUSSIAN_ERRORS) if (e.re.test(text)) out.push({ level: 'error', title: `${e.title}（${e.link}）`, fix: e.fix });

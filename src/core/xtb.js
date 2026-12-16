@@ -3,6 +3,8 @@ import { electronCount, writeXYZ, parseXYZ } from './structure.js';
 import { Z } from './elements.js';
 import { toAscii } from './ascii.js';
 import { XTB_SOLVENTS } from './catalog.js';
+// Windows 上换行可能是 CRLF（\r\n）：解析前统一成 \n
+const toLF = (t) => String(t ?? '').replace(/\r\n?/g, '\n');
 
 export const XTB_MODES = {
   opt: { label: 'xTB 结构优化' },
@@ -114,6 +116,7 @@ export function validateXtbOptions(structure, o = {}) {
 }
 
 export function parseXtbOutput(text) {
+  text = toLF(text);
   const r = { energy: null, gap: null, converged: null, nIter: null, freqs: [], gibbs: null, warnings: [], errors: [], normal: false, version: null };
   const ver = text.match(/xtb version\s+(\S+)/i); if (ver) r.version = ver[1];
   const e = [...text.matchAll(/TOTAL ENERGY\s+(-?\d+\.\d+)\s+Eh/g)]; if (e.length) r.energy = +e[e.length - 1][1];
@@ -131,6 +134,7 @@ export function parseXtbOutput(text) {
 }
 const fmtDur = (t) => (t >= 3600 ? `${Math.floor(t / 3600)} h ${Math.round((t % 3600) / 60)} min` : t >= 60 ? `${Math.floor(t / 60)} min ${Math.round(t % 60)} s` : `${t.toFixed(1)} s`);
 export function parseCrestOutput(text, energiesText = '', conformersText = '') {
+  text = toLF(text);
   const r = { normal: /CREST terminated normally/i.test(text), nConformers: null, energies: [], errors: [], best: null, table: [], groups: [] };
   const n = text.match(/number of unique conformers for further calc\s*:?\s*(\d+)/i) || text.match(/number of unique conformers.*?:\s*(\d+)/i) || text.match(/(\d+)\s+unique conformers/i);
   if (n) r.nConformers = +n[1];
@@ -186,6 +190,7 @@ const XTB_ERRORS = [
   { re: /imaginary frequency|significant imaginary/i, title: '存在虚频', fix: '沿虚频方向扰动结构后用 --ohess tight 重新优化', level: 'warning' },
 ];
 export function diagnoseXtb(text) {
+  text = toLF(text);
   const out = [];
   for (const e of XTB_ERRORS) if (e.re.test(text)) out.push({ level: e.level || 'error', title: e.title, fix: e.fix });
   const p = parseXtbOutput(text);

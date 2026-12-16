@@ -7,6 +7,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { patrolCommand, patrolReport, elapsedSeconds, walltimeSeconds, parsePatrolOutput } from '../src/core/patrol.js';
 
+// 下面标了 { skip: WIN } 的测试要用 bash 模拟 Linux 超算（假程序、chmod、Linux 路径），Windows 上跳过；Ubuntu 上的 CI 会完整运行
+const WIN = process.platform === 'win32' ? '需要 Linux bash 模拟超算，Windows 上跳过' : false;
+
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'qf-patrol-'));
 const run = (j) => execFileSync('bash', ['-c', patrolCommand(j)], { encoding: 'utf8' });
 const write = (dir, files) => { for (const [n, t] of Object.entries(files)) fs.writeFileSync(path.join(dir, n), t); };
@@ -46,7 +49,7 @@ test('巡检命令只读：不含 POTCAR、不写文件、不删除', () => {
   }
 });
 
-test('Gaussian：几何优化进行中，给出步数、收敛判据与时长提醒', () => {
+test('Gaussian：几何优化进行中，给出步数、收敛判据与时长提醒', { skip: WIN }, () => {
   const d = tmp();
   write(d, { 'job.log': gOpt(12), 'job.sh': '#!/bin/bash\n#SBATCH -J h2o\n#SBATCH -t 02:00:00\n' });
   const j = { id: '4242', software: 'gaussian', remoteDir: d, mainLog: 'job.log', elapsed: '01:50:00', scheduler: 'slurm', state: 'running' };
@@ -62,7 +65,7 @@ test('Gaussian：几何优化进行中，给出步数、收敛判据与时长提
   assert.ok(R.series.y.length === 12);
 });
 
-test('Gaussian：振荡、接近最大步数', () => {
+test('Gaussian：振荡、接近最大步数', { skip: WIN }, () => {
   const d = tmp();
   const e = Array.from({ length: 20 }, (_, k) => -230.1 + (k % 2 ? 2e-5 : -2e-5));
   const f = Array.from({ length: 20 }, (_, k) => 0.002 + (k % 2) * 1e-4);
@@ -74,7 +77,7 @@ test('Gaussian：振荡、接近最大步数', () => {
   assert.ok(keys.includes('g-maxstep'), keys.join(','));
 });
 
-test('Gaussian：Opt Freq 的第二步频率计算，长时间不输出时只做提示', () => {
+test('Gaussian：Opt Freq 的第二步频率计算，长时间不输出时只做提示', { skip: WIN }, () => {
   const d = tmp();
   const log = gOpt(5) + conv(0.0001, 'YES') + ' Optimization completed.\n Normal termination of Gaussian 16 at Mon Dec 14.\n Link1:  Proceeding to internal job step number  2.\n' + gHead('#P Geom=AllCheck Guess=TCheck SCRF=Check GenChk RB3LYP/def2SVP Freq') + ' SCF Done:  E(RB3LYP) =  -230.1100000000     A.U. after    1 cycles\n (Enter /opt/g16/l1002.exe)\n';
   write(d, { 'job.log': log });
@@ -87,7 +90,7 @@ test('Gaussian：Opt Freq 的第二步频率计算，长时间不输出时只做
   assert.ok(st && st.level === 'info', '频率（CPHF）阶段长时间不输出只是提示');
 });
 
-test('Gaussian：报错终止 → 错误提醒并给出处理建议', () => {
+test('Gaussian：报错终止 → 错误提醒并给出处理建议', { skip: WIN }, () => {
   const d = tmp();
   write(d, { 'job.log': gHead('#p B3LYP/6-31G(d) SP') + fs.readFileSync(new URL('./fixtures/scf_fail.log', import.meta.url), 'utf8') });
   const j = { id: '3', software: 'gaussian', remoteDir: d, mainLog: 'job.log', state: 'running' };
@@ -97,7 +100,7 @@ test('Gaussian：报错终止 → 错误提醒并给出处理建议', () => {
 });
 
 const oszIon = (n, ne, e0) => Array.from({ length: ne }, (_, k) => `DAV:  ${k + 1}    -0.12E+03   -0.1E-03   -0.1E-03   880   0.1E-01`).join('\n') + `\n   ${n} F= -.1${e0}E+03 E0= -.1${e0}E+03  d E =-.1E-02  mag=     2.0001\n`;
-test('VASP：结构弛豫——离子步、受力（扣除固定原子）、NELM 未收敛', () => {
+test('VASP：结构弛豫——离子步、受力（扣除固定原子）、NELM 未收敛', { skip: WIN }, () => {
   const d = tmp();
   let osz = '       N       E                     dE             d eps       ncg     rms          rms(c)\n';
   [12, 40, 15, 13, 11].forEach((ne, k) => { osz += oszIon(k + 1, ne, 2345 - k); });
@@ -118,7 +121,7 @@ test('VASP：结构弛豫——离子步、受力（扣除固定原子）、NELM
   assert.ok(R.metrics.some(([k]) => k === '总磁矩'));
 });
 
-test('VASP：AIMD——进度、温度、按速度估算剩余时间与时长不足提醒', () => {
+test('VASP：AIMD——进度、温度、按速度估算剩余时间与时长不足提醒', { skip: WIN }, () => {
   const d = tmp();
   let osz = '';
   for (let n = 1; n <= 200; n++) osz += `DAV:   1    -0.12E+03   -0.1E-03   -0.1E-03   880   0.1E-01\n   ${n} T=   ${(300 + (n % 7)).toFixed(0)}. E= -.10E+03 F= -.11E+03 E0= -.11E+03  EK= 0.1E+01 SP= 0.0E+00 SK= 0.0E+00\n`;
@@ -134,7 +137,7 @@ test('VASP：AIMD——进度、温度、按速度估算剩余时间与时长不
   assert.ok(!R.alerts.some(a => a.key === 'v-md-T'));
 });
 
-test('通用：日志长时间未更新、调度系统输出里的内存超限、主日志还没生成', () => {
+test('通用：日志长时间未更新、调度系统输出里的内存超限、主日志还没生成', { skip: WIN }, () => {
   const d = tmp();
   write(d, { 'job.log': gOpt(3), 'h2o-555.err': 'slurmstepd: error: Detected 1 oom-kill event(s) in StepId=555.batch.\n' });
   ago(d, 'job.log', 2 * 3600);
@@ -153,7 +156,7 @@ test('通用：日志长时间未更新、调度系统输出里的内存超限�
   assert.equal(parsePatrolOutput('@@NOW 5\n@@STAT 10 20 a b.log\n').stat['a b.log'].mtime, 20);
 });
 
-test('xTB / CREST：优化步与构象搜索阶段', () => {
+test('xTB / CREST：优化步与构象搜索阶段', { skip: WIN }, () => {
   const d = tmp();
   write(d, { 'xtb.out': ' ........................................................................\n .............................. CYCLE    1 ..............................\n          | TOTAL ENERGY               -5.070000000000 Eh   |\n .............................. CYCLE    2 ..............................\n          | TOTAL ENERGY               -5.070544440612 Eh   |\n' });
   const j = { id: '5', software: 'xtb', remoteDir: d, mainLog: 'xtb.out', state: 'running' };

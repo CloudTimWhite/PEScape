@@ -30,7 +30,7 @@ const lang = { lang: 2052, codepage: 1200 };
 for (const l of vi.getAllLanguagesForStringValues()) vi.removeAllStringValues(l);
 vi.setStringValues(lang, {
   ProductName: pkg.productName, FileDescription: '化境 PEScape 计算化学 AI 工作台', CompanyName: 'PEScape contributors',
-  LegalCopyright: '© 2026 PEScape contributors · MIT License. Gaussian/VASP 等为各自权利人所有。', OriginalFilename: `${pkg.productName}.exe`, InternalName: pkg.productName,
+  LegalCopyright: '© 2026 CloudTimWhite · GPL-3.0-or-later. Gaussian/VASP 等为各自权利人所有。', OriginalFilename: `${pkg.productName}.exe`, InternalName: pkg.productName,
   FileVersion: pkg.version, ProductVersion: pkg.version,
 });
 vi.setFileVersion(major, minor, patch, 0, 2052);

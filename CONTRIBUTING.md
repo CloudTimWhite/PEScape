@@ -37,7 +37,8 @@
 ### 约定
 - 界面文字用简体中文；生成到输入文件、文件夹名、作业名里的内容只用英文（ASCII）。
 - 不要把任何商业软件的程序、源代码、赝势（POTCAR）或受版权保护的数据放进仓库。
-- 新增第三方代码或库时，在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 里写明来源和许可证。
+- 新增第三方代码或库时，在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 里写明来源和许可证，并确认它与 GPL-3.0 兼容（MIT、BSD、Apache-2.0、LGPL 等都可以）。
+- 你提交的贡献将按本项目的许可证（GPL-3.0-or-later）发布。
 
 ## 行为准则
 参与本项目请遵守 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。

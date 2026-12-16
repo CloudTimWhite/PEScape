@@ -12,6 +12,9 @@ import { applyEdits } from '../src/core/molecule.js';
 import { makeStructure, closeContacts, elementCounts } from '../src/core/structure.js';
 import { parseStructureIntent, parseDoping } from '../src/core/intent.js';
 
+// 下面标了 { skip: WIN } 的测试要用 bash 模拟 Linux 超算（假程序、chmod、Linux 路径），Windows 上跳过；Ubuntu 上的 CI 会完整运行
+const WIN = process.platform === 'win32' ? '需要 Linux bash 模拟超算，Windows 上跳过' : false;
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = (p = 'qf-v107-') => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const exe = (p, body) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, '#!/bin/bash\n' + body); fs.chmodSync(p, 0o755); };
@@ -24,7 +27,7 @@ const userLayout = (H) => {
   exe(`${H}/BMZ/crest-3.0.2/crest/crest`, 'echo "       Version 3.0.2, Mon Oct 21 2024"\n');
 };
 
-test('检测：装在“登录后进入的目录”或主目录下一层都能找到；给出参数目录；同时有多个版本时用最新的', () => {
+test('检测：装在“登录后进入的目录”或主目录下一层都能找到；给出参数目录；同时有多个版本时用最新的', { skip: WIN }, () => {
   const H = tmp();
   userLayout(H);
   exe(`${H}/BMZ/xtb-6.7.1/xtb-dist/bin/xtb`, 'echo "xtb version 6.7.1"\n');
@@ -39,7 +42,7 @@ test('检测：装在“登录后进入的目录”或主目录下一层都能�
   assert.deepEqual(fs.readdirSync(`${H}/BMZ`).sort(), ['crest-3.0.2', 'xtb-6.7.1', 'xtb-6.8.0'], '版本检查不在安装目录里留下文件');
 });
 
-test('检测：较新的版本无法运行（GLIBC）时改用能运行的旧版本；conda 环境与路径含空格也能找到', () => {
+test('检测：较新的版本无法运行（GLIBC）时改用能运行的旧版本；conda 环境与路径含空格也能找到', { skip: WIN }, () => {
   const H = tmp('qf v107 ');
   exe(`${H}/soft/xtb-6.8.0/bin/xtb`, "echo \"/lib64/libc.so.6: version \\`GLIBC_2.34' not found\" >&2; exit 1\n");
   exe(`${H}/soft/xtb-6.6.1/bin/xtb`, 'echo "xtb version 6.6.1"\n');
@@ -54,7 +57,7 @@ test('检测：较新的版本无法运行（GLIBC）时改用能运行的旧版
   assert.deepEqual(out.trim().split('\n'), [`${H}/soft/xtb-6.6.1/bin/xtb`, `${H}/miniconda3/envs/chem/bin/crest`]);
 });
 
-test('检测结果 → 加载命令：只处理“装在目录里但加载命令找不到”的；已能用的不改', () => {
+test('检测结果 → 加载命令：只处理“装在目录里但加载命令找不到”的；已能用的不改', { skip: WIN }, () => {
   const H = tmp();
   userLayout(H);
   const r = detect(NONE, `${H}/BMZ`, H);
@@ -87,7 +90,7 @@ test('已生成的作业脚本补环境行：放在 cd 工作目录之后；已�
   assert.ok(L2.indexOf(env) > L2.indexOf('#PBS -N a') && L2.indexOf(env) < L2.indexOf('xtb a.xyz'));
 });
 
-test('自动探测集群环境：识别自己安装的 xTB / CREST 并填写加载命令；不再清空能用的或自己写的命令', async () => {
+test('自动探测集群环境：识别自己安装的 xTB / CREST 并填写加载命令；不再清空能用的或自己写的命令', { skip: WIN }, async () => {
   globalThis.window = globalThis.window || { qf: {} }; globalThis.document = globalThis.document || { documentElement: { dataset: {} } };
   const { detectScript, parseDetect: clusterDetect } = await import('../src/renderer/js/cluster.js');
   const H = tmp();

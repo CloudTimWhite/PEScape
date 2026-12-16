@@ -140,7 +140,7 @@ await win.evaluate(() => window.__qf.openSettings('about'));
 await win.waitForTimeout(500);
 check('关于页显示标志与版本', await win.locator('.about-mark svg.qf-logo').count() === 1 && (await win.locator('.about-head').textContent()).includes(pkg.version));
 { const t = await win.locator('.modal').last().textContent();
-  check('关于页写明开源许可与 AI 协助开发', /MIT/.test(t) && /LGPL-2\.1-or-later/.test(t) && /Claude/.test(t) && /THIRD_PARTY_NOTICES/.test(t)); }
+  check('关于页写明开源许可与 AI 协助开发', /GPL-3\.0-or-later/.test(t) && /不提供任何担保/.test(t) && /LGPL-2\.1-or-later/.test(t) && /Claude/.test(t) && /THIRD_PARTY_NOTICES/.test(t)); }
 await shot('07-about');
 await win.locator('.modal-foot .btn', { hasText: '取消' }).click();
 await app.close();

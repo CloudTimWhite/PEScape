@@ -4,8 +4,11 @@ import { summarizeVasp, parseDOSCAR, validateVaspInputs, parseOSZICAR } from './
 import { summarizeXtb } from './xtb.js';
 import { summarizeMultiwfn } from './multiwfn.js';
 import { parseStructure, detectFormat, formula } from './structure.js';
+// Windows 上换行可能是 CRLF（\r\n）：解析前统一成 \n
+const toLF = (t) => String(t ?? '').replace(/\r\n?/g, '\n');
 
 export function detectKind(name = '', text = '') {
+  text = toLF(text);
   const base = name.split(/[\\/]/).pop();
   const head = text.slice(0, 20000);
   if (/^(INCAR)$/i.test(base)) return 'incar';
@@ -39,6 +42,7 @@ export function detectKind(name = '', text = '') {
 export const STRUCTURE_KINDS = new Set(['xyz', 'gjf', 'poscar', 'cif', 'gaussian-log']);
 
 export function analyzeFile(name, text, siblings = {}) {
+  text = toLF(text);
   const kind = detectKind(name, text);
   const res = { kind, name, summary: '', issues: [], charts: [], structure: null };
   try {
