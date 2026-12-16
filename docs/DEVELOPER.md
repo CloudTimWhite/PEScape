@@ -25,6 +25,8 @@ src/
     rules/gaussian.js  Gaussian 输入检查规则库（46 条，每条带正反例；能自动修复的给出 edit）
     vasp.js        INCAR/KPOINTS/POSCAR 生成、POTCAR 拼接方案、校验、OUTCAR/OSZICAR/DOSCAR 解析、报错诊断
     potcar.js      POTCAR 库查找脚本（vaspkit / 环境变量 / 常见位置 / 搜索）、候选排序、缺失解析、作业脚本拼接行改写
+    limits.js      提交被拒的识别与中文说明、队列 / 分区核数限制查询与解析、核数建议、改写脚本核数（调度指令 + mpirun -np）
+    runcheck.js    “能不能跑起来”：启动行解析、-np / NCORE / KPAR / k 点 / ISPIN 检查与一键修复、超算上的程序检查、作业失败诊断
     xtb.js         xTB/CREST 命令、校验、输出解析（含 CREST QCG）、预优化作业与结果读取
     multiwfn.js    Multiwfn 批处理配方、输出解析
     scheduler.js   Slurm/PBS/LSF 作业脚本、提交命令、队列状态解析
@@ -77,6 +79,8 @@ src/
     js/onboarding.js 首次启动向导
     js/cluster.js    超算环境自动探测（含 xTB / CREST：与安装窗口同一套检测，自己写的加载命令不会被清空）
     js/potcarfix.js  提交时找不到 POTCAR：在超算上查找 POTCAR 库、核对所需元素、保存选定路径后继续提交
+    js/coresfix.js   提交被拒“核数超过上限”：查询队列限制、建议核数、可保存为集群默认设置后重新提交
+    js/exefix.js     提交前在超算上检查程序（vasp_std / g16 / mpirun），找不到时列出可用的程序让用户选
     js/theme.js      深浅主题与配色取值
     js/settings.js   设置
     js/ui.js         通用组件：弹窗、确认、提示、右键菜单、可搜索下拉框 combo（点开显示全部、打字过滤、可输入列表外的值；不要用 <input list>，它只显示与当前值匹配的项）
@@ -102,6 +106,8 @@ test/
                    flows4（参数/结构面板、LSF、站点）/ flows5（拖放引用、多个对话、几何参数、巡检、本机 Multiwfn、安装 xTB/CREST）
                    flows10（1.0.7：下拉框与选项清单）
                    flows11（v0.0.2：POTCAR 库查找与提交时修复）
+                   flows12（v0.0.3：提交被拒“核数超过上限”时查询队列限制并修复）
+                   flows13（v0.0.3：-np / NCORE / k 点检查与一键修复、找不到 vasp_std 时选程序、作业失败诊断）
                    flows9（1.0.7：新标志、自动探测 / 安装窗口识别 ~/BMZ 下的 xTB/CREST 并能提交、掺杂建模与 AI 修改、启动页）
                    flows8（1.0.6：赝势方案与 BSE、保存 / 接受 / 提交前检查、规则一键修复、文件夹检查、AI 写入前检查、xTB 预优化、CREST QCG）
                    flows6（1.0.3/1.0.4）/ flows7（1.0.5：提交时浏览超算目录、重复关键词一键合并、AI 检查、定位文件、超算 fchk→Multiwfn、表面预设与终止面、CREST 结果页）
@@ -131,6 +137,8 @@ xvfb-run -a node test/e2e/flows7.mjs    # 1.0.5：远程目录选择、route 去
 xvfb-run -a node test/e2e/flows8.mjs    # 1.0.6：规则库 / 赝势 / 强制检查 / xTB 预优化 / QCG
 xvfb-run -a node test/e2e/flows10.mjs   # 1.0.7：下拉框选项完整、选了一项后其他仍在、键盘与搜索、VASP 泛函
 xvfb-run -a node test/e2e/flows11.mjs   # v0.0.2：POTCAR 库查找（vaspkit / 环境变量 / 搜索）、提交时找不到 POTCAR 自动修复
+xvfb-run -a node test/e2e/flows12.mjs   # v0.0.3：LSF “Too many tasks requested” → 查询队列上限 → 改核数重新提交；探测用 bhosts 槽数
+xvfb-run -a node test/e2e/flows13.mjs   # v0.0.3：module 只提供 vasp / vasp-gamma → 提交前选程序；-np 48 vs 24 核、NCORE=32 一键修复；execvp 失败诊断
 xvfb-run -a node test/e2e/flows9.mjs    # 1.0.7：标志、xTB/CREST 自动探测与采用已安装版本、掺杂建模与 AI 修改、启动页
 node scripts/check-inputs.mjs <文件夹>  # 用规则库批量检查一批 .gjf（收集误报 / 漏报，扩充 test/corpus）
 node scripts/rules-doc.mjs             # 生成 docs/RULES.md（规则清单）

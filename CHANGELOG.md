@@ -2,6 +2,34 @@
 
 本项目的版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)：`主版本.次版本.修订号`。0.x 版本表示仍处于早期阶段，功能和界面可能变化。
 
+## [v0.0.3] - 2026-12-16 · 提交前查清“能不能跑起来”
+
+修复用户反馈的两个问题：
+1. LSF 集群提交时报“提交命令没有返回作业号：Too many tasks requested. Job not submitted.”；
+2. 作业提交成功，十几秒后提示“失败：未找到主日志 OUTCAR”。实际原因是 `module load vasp-5.3.5` 提供的程序叫 `vasp` / `vasp-gamma`，没有 `vasp_std`。同时脚本申请 24 核却写了 `mpirun -np 48`，INCAR 里 `NCORE = 32` 也除不尽。
+
+### 新增
+- **提交前在超算上检查程序**：按作业脚本加载环境（module load / source …）后确认 `vasp_std`（或 `g16`）和 `mpirun` 存在。找不到时弹出“找不到 VASP 程序”窗口，列出加载后实际可用的程序（如 `vasp` 标准版、`vasp-gamma` Γ 点版、`vasp-soc`），已自动选中推荐的那个；也会列出主目录等位置找到的其他 VASP，提示需要匹配编译环境。选好后改写作业脚本并继续提交，程序名可保存到集群配置。
+- **提交前检查“能不能跑起来”**，每条都可以一键修复：
+  - `mpirun -np` 和向调度系统申请的核数不一致（例如申请 24 核却 `-np 48`，会 2 倍超订）→ 改为 `-np 24`；
+  - `NCORE` / `NPAR` / `KPAR` 除不尽进程数（例如 24 核配 `NCORE = 32`）→ 改为合适的值（如 `NCORE = 8`）；
+  - 孤立分子（三个方向都有真空）用了多个 k 点 → 改为 Γ 点；只用 Γ 点时建议改用 Γ 点专用版程序；`vasp_gam` 配多个 k 点 → 报错；
+  - 分子体系 `ISPIN = 2` → 提示（只建议、不强制），确认是闭壳层可一键改为 `ISPIN = 1` 并删掉 MAGMOM。
+- **作业失败时说清楚原因**：作业结束却没有主日志、或程序以非零退出码结束时，读取调度系统输出和 `vasp.out` 末尾给出原因和处理办法，不再只显示“未找到 OUTCAR”。能识别的原因包括：找不到程序（execvp error / command not found）、module 加载失败、缺少运行库、进程数超过申请的核数、缺少 POTCAR、NCORE 不匹配、内存不足、超时、段错误。结果写在作业列表里。
+- **运行中巡检**：程序已经退出（退出码非零）时直接判为出错并写明原因，不再显示“程序可能刚启动”。
+- **核数超过超算上限时自动修复**：提交被调度系统以“核数超过上限”拒绝时（LSF `Too many tasks requested`、Slurm `Requested node configuration is not available` / `More processors requested than permitted`、PBS `Job exceeds queue resource limits` 等），弹出“核数超过超算上限”窗口：
+  - 在超算上查询这个队列每个作业最多多少核（TASKLIMIT / PROCLIMIT、MaxNodes、resources_max）、每人最多多少核、每个节点实际有多少核，给出建议核数，也可以自己改核数、换队列；
+  - 确认后改写作业脚本里的核数指令和 `mpirun -np`（Gaussian 同时调整 `%nprocshared`），重新上传并提交，可以选择保存为这台超算的默认设置。
+- 作业脚本的每节点核数超过集群设置时，提交窗口里可以一键“改为每节点 N 核”。
+- **提交失败的提示改成说人话**：队列名不对、没有队列权限、作业时长或内存超过上限等常见原因，会写明原因和去哪里改，并附上超算的原始输出。
+
+### 修复
+- LSF 的“自动探测集群环境”以前用 `lshosts` 的 ncpus 作为每节点核数，这个数可能把超线程也算上，偏大。现在优先用 `bhosts` 里节点实际能分配的核数，并且不超过所选队列每个作业的核数上限。
+
+### 其他
+- 新增 15 项单元测试（含在 bash 里实际运行队列限制查询和程序检查脚本、模拟 LSF 拒收超限作业）和 2 组端到端测试（复现用户的两个场景），共 138 项单元测试与 14 组端到端测试。
+- 测试里不再出现用户截图中的用户名、服务器名等个人信息。
+
 ## [v0.0.2] - 2026-12-16 · POTCAR 找不到时自动修复
 
 修复用户反馈的问题：提交 VASP 作业时报“在超算上拼接 POTCAR 失败：No such file or directory”，改了设置后重新提交仍然失败。
@@ -36,5 +64,6 @@
 - 旧版（QuantaForge）的设置会在首次启动时自动迁移到 `%APPDATA%\PEScape`。
 - 116 项单元测试与 11 组端到端测试。
 
+[v0.0.3]: https://github.com/CloudTimWhite/PEScape/releases/tag/v0.0.3
 [v0.0.2]: https://github.com/CloudTimWhite/PEScape/releases/tag/v0.0.2
 [v0.0.1]: https://github.com/CloudTimWhite/PEScape/releases/tag/v0.0.1

@@ -10,9 +10,11 @@ import { ensureConnected, isConnected, upload, uploadBatch, download, go as remo
 import { openFile } from './editor.js';
 import { mergeProfile, inferSoftware, SOFTWARE } from './calc.js';
 import { submitCommand, parseSubmitOutput, statusCommand, historyCommand, parseStatus, parseHistory, cancelCommand, gaussianScript, vaspScript, retargetScript, readJobScript } from '../../core/scheduler.js';
-import { preflight, cleanComments, checkScript, isAscii } from '../../core/ascii.js';
+import { preflight, cleanComments, checkScript, isAscii, parseResources } from '../../core/ascii.js';
 import { parseEnmaxGrep, validateVaspInputs, potcarPlan } from '../../core/vasp.js';
 import { missingPotcarFiles, retargetPotcar } from '../../core/potcar.js';
+import { isCoreLimitError, explainSubmitError, setScriptCores, capGaussianNproc } from '../../core/limits.js';
+import { runChecks, applyPatch, failureProbeCommand, diagnoseFailure } from '../../core/runcheck.js';
 import { injectEnv } from '../../core/tools.js';
 import { parsePOSCAR, elementCounts } from '../../core/structure.js';
 import { analyzeFile } from '../../core/analyze.js';
@@ -62,6 +64,12 @@ async function inferMeta(dir, profile) {
   return null;
 }
 // 找不到 POTCAR 时的说明（自动提交或用户取消时显示）
+// 提交没有拿到作业号：常见原因翻译成中文说明与处理办法，并附上超算的原始输出
+export function submitHelp(sched, out) {
+  const raw = String(out || '').trim().slice(0, 400) || '（无输出）';
+  const ex = explainSubmitError(sched, raw);
+  return ex ? `超算拒绝了这个作业：${ex.msg}\n${ex.fix}\n超算返回：${raw}` : `提交命令没有返回作业号：${raw}`;
+}
 function potcarHelp(root, names) {
   return `超算上找不到 POTCAR：${names.join('、')}（当前 POTCAR 库路径：${root || '未填写'}）。\n`
     + '请到“设置 → 超算服务器 → 集群配置 → POTCAR 库路径”填写正确的目录（该目录下应有 C/POTCAR、H/POTCAR 这样的子文件夹），或点旁边的“查找…”自动查找。';
@@ -143,7 +151,8 @@ export async function submitDir(localDir, { auto = false, by = 'user' } = {}) {
     ({ script: scriptText, remoteDir, files, mode } = r);
   } else {
     const texts = await readTexts(files); texts[scriptName] = scriptText;
-    const block = [...preflight(texts, { scheduler: profile.scheduler, coresPerNode: profile.coresPerNode, memPerNodeGB: profile.memPerNodeGB, script: scriptName }), ...checkFiles(texts)].filter(i => i.level === 'error');
+    const block = [...preflight(texts, { scheduler: profile.scheduler, coresPerNode: profile.coresPerNode, memPerNodeGB: profile.memPerNodeGB, script: scriptName }), ...checkFiles(texts),
+      ...runChecks(texts, { script: scriptName, res: parseResources(scriptText, profile.scheduler), exeNames: profile.exe })].filter(i => i.level === 'error');
     if (block.length) throw new Error('提交前检查未通过：' + block.map(i => i.msg).join('；'));
   }
   await api.fs.write(joinPath(localDir, scriptName), scriptText);
@@ -161,6 +170,18 @@ export async function submitDir(localDir, { auto = false, by = 'user' } = {}) {
     }
   }
   const sid = state.serverId, sched = profile.scheduler;
+  // 先在超算上按作业脚本加载环境，确认要运行的程序（vasp_std、g16 …）存在：找不到时让用户从实际可用的程序里选
+  if (meta.software === 'vasp' || meta.software === 'gaussian') {
+    const { checkProgram } = await import('./exefix.js');
+    const pc = await checkProgram({ serverId: sid, software: meta.software, script: scriptText, profile, auto });
+    if (!pc) return null;
+    if (pc.script !== scriptText) {
+      scriptText = pc.script;
+      await api.fs.write(joinPath(localDir, scriptName), scriptText);
+      if (pc.saved) profile.exe = { ...(profile.exe || {}), [pc.key]: pc.picked };
+      log(`超算上没有 ${pc.from}，作业脚本已改用 ${pc.picked}${pc.saved ? `（已保存到集群配置的 ${pc.key}）` : ''}`, 'ok');
+    }
+  }
   const up = files.filter(f => f.checked && !f.locked);
   log(`准备提交 ${meta.name}（${SOFTWARE[meta.software]?.label || meta.software}）到 ${srv.name || srv.host}:${remoteDir}，上传 ${up.length} 个文件`);
   try {
@@ -228,9 +249,39 @@ export async function submitDir(localDir, { auto = false, by = 'user' } = {}) {
       log(`已上传，等待在终端手动提交：cd ${realDir} && ${cmd}`, 'ok');
       return null;
     }
-    const r = await api.ssh.exec(sid, `chmod +x ${scriptName} 2>/dev/null; ${cmd}`, { cwd: realDir });
-    const jobId = parseSubmitOutput(sched, r.stdout + '\n' + r.stderr);
-    if (!jobId) throw new Error(`提交命令没有返回作业号：${(r.stdout + r.stderr).trim().slice(0, 400) || '（无输出）'}`);
+    const runSubmit = async () => {
+      const r = await api.ssh.exec(sid, `chmod +x ${scriptName} 2>/dev/null; ${cmd}`, { cwd: realDir });
+      const out = `${r.stdout || ''}\n${r.stderr || ''}`.trim();
+      return { out, jobId: parseSubmitOutput(sched, out) };
+    };
+    let sub = await runSubmit();
+    // 核数超过队列 / 节点上限：在超算上查询限制，让用户确认核数，改写作业脚本后重新提交
+    for (let k = 0; !sub.jobId && !auto && isCoreLimitError(sub.out) && k < 3; k++) {
+      log(`超算拒绝了作业（申请的核数超过上限）：${sub.out.split('\n').pop()}`, 'warn');
+      const cur = readJobScript(scriptText);
+      const { resolveCores, saveProfilePatch } = await import('./coresfix.js');
+      const fix = await resolveCores({ serverId: sid, sched, output: sub.out, nodes: cur.nodes || 1, cores: cur.cores || profile.coresPerNode, queue: cur.queue || profile.partition || '' });
+      if (!fix) break;
+      scriptText = setScriptCores(scriptText, fix);
+      await api.fs.write(joinPath(localDir, scriptName), scriptText);
+      const again = [{ path: joinPath(localDir, scriptName), name: scriptName }];
+      // Gaussian：%nprocshared 不能超过新的核数
+      if (meta.software === 'gaussian' && meta.input) {
+        try {
+          const ip = joinPath(localDir, meta.input); const t = (await api.fs.read(ip)).text; const t2 = capGaussianNproc(t, fix.cores);
+          if (t2 !== t) { await api.fs.write(ip, t2); again.push({ path: ip, name: meta.input }); log(`${meta.input} 的 %nprocshared 已改为 ${fix.cores}`, 'ok'); }
+        } catch { /* */ }
+      }
+      await uploadBatch(again, realDir);
+      if (fix.save) {
+        const patch = { nodes: fix.nodes, coresPerNode: fix.cores, ...(fix.queue ? { partition: fix.queue } : {}) };
+        await saveProfilePatch(sid, patch); Object.assign(profile, patch);
+      }
+      log(`作业脚本已改为 ${fix.nodes} 个节点 × ${fix.cores} 核${fix.queue ? `（队列 ${fix.queue}）` : ''}${fix.save ? '，并保存为集群默认设置' : ''}，重新提交`, 'ok');
+      sub = await runSubmit();
+    }
+    if (!sub.jobId) throw new Error(submitHelp(sched, sub.out));
+    const jobId = sub.jobId;
     const job = { id: jobId, server: sid, serverName: srv.name || srv.host, scheduler: sched, name: meta.name, software: meta.software, label: meta.label || '',
       localDir, remoteDir: realDir, mainLog: meta.mainLog, outputs: meta.outputs || [], state: 'queued', submitted: Date.now(), updated: Date.now(), by,
       script: scriptName, walltime: readJobScript(scriptText).walltime || '' };
@@ -276,6 +327,8 @@ function submitDialog({ srv, profile, meta, localDir, remoteDir, scriptText, fil
       issues = preflight(texts, { scheduler: sched, coresPerNode: profile.coresPerNode, memPerNodeGB: profile.memPerNodeGB, script: scriptName });
       // 输入文件本身（规则库）：中文字符已由上面的检查覆盖
       issues.push(...checkFiles(texts).filter(i => i.level !== 'info' && i.rule !== 'G-NONASCII'));
+      // 能不能跑起来：mpirun -np 与申请核数、NCORE / NPAR / KPAR、k 点与程序版本、分子体系的 ISPIN（带一键修复）
+      issues.push(...runChecks(texts, { script: scriptName, res: parseResources(ta.value, sched), exeNames: profile.exe }));
       if (!isAscii(rd)) issues.unshift({ level: 'error', msg: `远程目录“${rd}”包含中文或全角字符`, fix: '只用英文、数字、下划线' });
       if (!rd) issues.unshift({ level: 'error', msg: '请填写远程目录' });
       const block = issues.some(i => i.level === 'error' && /危险/.test(i.msg));
@@ -286,6 +339,8 @@ function submitDialog({ srv, profile, meta, localDir, remoteDir, scriptText, fil
         const acts = [];
         if (/含中文|全角/.test(i.msg) && i.file) acts.push(h('button', { class: 'btn sm', onclick: () => cleanFile(i.file) }, '清理注释中的中文'));
         if (/没有 #(SBATCH|PBS|BSUB)|不一致/.test(i.msg)) acts.push(h('button', { class: 'btn sm', onclick: () => { ta.value = retargetScript(ta.value, profile); recheck(); } }, `按 ${sched.toUpperCase()} 重写资源指令`));
+        if (i.patch) acts.push(h('button', { class: 'btn sm', 'data-k': 'sub-patch', 'data-kind': i.patch.kind, onclick: () => { if (i.patch.file === scriptName) { ta.value = applyPatch(ta.value, i.patch); recheck(); } else fixInput(i.patch.file, (t) => applyPatch(t, i.patch)); } }, i.patch.label));
+        if (/脚本申请每节点 \d+ 核，超过集群每节点/.test(i.msg)) acts.push(h('button', { class: 'btn sm', 'data-k': 'sub-cores', onclick: () => { ta.value = setScriptCores(ta.value, { cores: profile.coresPerNode }); recheck(); } }, `改为每节点 ${profile.coresPerNode} 核`));
         if (/文件名/.test(i.msg)) acts.push(h('span', { class: 'dim' }, '在左侧资源管理器里重命名后重新打开此对话框'));
         if (i.edit && i.file) acts.push(h('button', { class: 'btn sm', 'data-k': 'sub-fix', onclick: () => fixInput(i.file, (t) => applyEdit(t, i.edit)) }, i.edit.label || '一键修复'));
         if (i.genecp && i.file) acts.push(h('button', { class: 'btn sm', onclick: async () => { const { genEcpDialog } = await import('./basisdlg.js'); const g = await genEcpDialog(i.genecp); if (g) fixInput(i.file, (t) => applyGenEcpToGjf(t, g)); } }, '改为 GenECP…'));
@@ -373,7 +428,7 @@ export async function submitRemoteScript(remotePath, { sid = state.serverId } = 
   if (!ok) return null;
   const r = await api.ssh.exec(sid, `chmod +x ${shq(name)} 2>/dev/null; ${cmd}`, { cwd: dir });
   const jobId = parseSubmitOutput(profile.scheduler, r.stdout + '\n' + r.stderr);
-  if (!jobId) { toast('提交命令没有返回作业号：' + (r.stdout + r.stderr).trim().slice(0, 200), 'error', 8000); return null; }
+  if (!jobId) { const msg = submitHelp(profile.scheduler, `${r.stdout || ''}\n${r.stderr || ''}`.trim()); log('提交失败：' + msg, 'error'); toast(msg, 'error', 12000); return null; }
   let sw = 'unknown', mainLog = 'job.log';
   try {
     const { entries } = await api.ssh.list(sid, dir); const names = entries.map(e => e.name);
@@ -429,16 +484,30 @@ async function doRefresh({ quiet = false } = {}) {
 }
 // 作业离开队列后读取主日志末尾判断计算本身是否成功
 async function inspectFinished(j) {
+  let hasLog = false;
   try {
     const r = await api.ssh.read(j.server, `${j.remoteDir}/${j.mainLog}`, { maxBytes: 400000, tail: true });
+    hasLog = true;
     const a = analyzeFile(j.mainLog, r.text, {});
     const err = (a.issues || []).find(i => i.level === 'error');
     j.result = (a.summary || '').split('\n').slice(0, 2).join(' · ').slice(0, 160);
     if (err && j.state === 'done') { j.state = 'failed'; j.result = '计算出错：' + err.title; }
-  } catch { j.result = j.result || '未找到主日志 ' + j.mainLog; if (j.state === 'done') j.state = 'failed'; }
+  } catch { if (j.state === 'done') j.state = 'failed'; }
+  // 没有主日志或程序以非零退出码结束：读调度系统输出和 vasp.out 末尾，说清楚真正的原因（而不只是“找不到 OUTCAR”）
+  j.diagnosis = null;
+  try {
+    const pr = await api.ssh.exec(j.server, failureProbeCommand(j), { timeout: 30000 });
+    const d = diagnoseFailure(pr.stdout);
+    if (d && (!hasLog || (d.exit != null && d.exit !== 0))) {
+      j.diagnosis = { title: d.title, fix: d.fix, exit: d.exit, count: d.count };
+      if (j.state === 'done') j.state = 'failed';   // 用户取消、超时等状态保留，只补充原因
+      j.result = `${hasLog ? '' : `没有生成 ${j.mainLog}：`}${d.title}${d.count > 1 ? `（${d.count} 个进程都报了这个错）` : ''}${d.exit != null ? `，退出码 ${d.exit}` : ''}`;
+    }
+  } catch { /* 诊断失败不影响状态 */ }
+  if (!hasLog && !j.diagnosis) j.result = j.result || `没有生成主日志 ${j.mainLog}（看调度系统输出文件 *-${j.id}.out 了解原因）`;
   const ok = j.state === 'done';
-  toast(`作业 ${j.id}（${j.name}）${ok ? '已完成' : STATE_LABEL[j.state] || j.state}${j.result ? '：' + j.result.slice(0, 60) : ''}`, ok ? 'ok' : 'error', 8000);
-  log(`作业 ${j.id} ${STATE_LABEL[j.state]}：${j.result || ''}`, ok ? 'ok' : 'error');
+  toast(`作业 ${j.id}（${j.name}）${ok ? '已完成' : STATE_LABEL[j.state] || j.state}${j.result ? '：' + j.result.slice(0, 80) : ''}${j.diagnosis ? '\n怎么办：' + j.diagnosis.fix : ''}`, ok ? 'ok' : 'error', j.diagnosis ? 15000 : 8000);
+  log(`作业 ${j.id} ${STATE_LABEL[j.state]}：${j.result || ''}${j.diagnosis ? `。怎么办：${j.diagnosis.fix}` : ''}`, ok ? 'ok' : 'error');
   try { if (document.hidden) new Notification('化境 PEScape', { body: `作业 ${j.id} ${STATE_LABEL[j.state]}：${j.name}` }); } catch { /* */ }
 }
 function globRe(p) { return new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$'); }
@@ -491,7 +560,7 @@ export function render() {
       h('td', { class: 'mono' }, j.id), h('td', { style: { maxWidth: '220px' } }, h('div', {}, j.name), h('div', { class: 'dim', style: { fontSize: '11px' } }, `${SOFTWARE[j.software]?.label || j.software} · ${j.serverName || j.server}`)),
       h('td', {}, h('span', { class: 'state ' + j.state }, STATE_LABEL[j.state] || j.state), j.reason && j.state === 'queued' ? h('span', { class: 'muted' }, ' ' + j.reason) : null),
       patrolCell(j),
-      h('td', { class: 'num' }, j.elapsed || ''), h('td', { class: 'num' }, `${pad(when.getMonth() + 1)}-${pad(when.getDate())} ${pad(when.getHours())}:${pad(when.getMinutes())}`), h('td', { style: { maxWidth: '260px', whiteSpace: 'normal', fontSize: '12px' }, title: j.result || '' }, (j.result || '').slice(0, 90)),
+      h('td', { class: 'num' }, j.elapsed || ''), h('td', { class: 'num' }, `${pad(when.getMonth() + 1)}-${pad(when.getDate())} ${pad(when.getHours())}:${pad(when.getMinutes())}`), h('td', { class: 'job-result', style: { maxWidth: '260px', whiteSpace: 'normal', fontSize: '12px' }, title: (j.result || '') + (j.diagnosis ? '\n怎么办：' + j.diagnosis.fix : '') }, (j.result || '').slice(0, 90), j.diagnosis ? h('div', { class: 'dim', style: { marginTop: '2px' } }, '怎么办：' + j.diagnosis.fix.slice(0, 70) + (j.diagnosis.fix.length > 70 ? '…' : '')) : null),
       h('td', { class: 'acts' }, A('日志', () => openFile(`${j.remoteDir}/${j.mainLog}`, { remote: j.server, as: 'text', tail: true })),
         A('分析', () => openFile(`${j.remoteDir}/${j.mainLog}`, { remote: j.server, as: 'result' })),
         A('目录', async () => { state.serverId = j.server; if (await ensureConnected(j.server)) remoteGo(j.remoteDir); }),

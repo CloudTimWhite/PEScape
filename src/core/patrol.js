@@ -3,6 +3,7 @@
 import { diagnoseGaussianLog } from './gaussian.js';
 import { diagnoseVasp } from './vasp.js';
 import { readJobScript } from './scheduler.js';
+import { diagnoseFailure } from './runcheck.js';
 
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 const H2KCAL = 627.509474;
@@ -66,7 +67,7 @@ export function patrolCommand(j) {
       `echo '@@INCAR'; grep -iE '^[[:space:]]*(NSW|IBRION|NELM|EDIFFG|EDIFF|ISIF|POTIM|TEBEG|TEEND|MDALGO|ISPIN|IMAGES|LCLIMB|NFREE)[[:space:]]*=' INCAR 2>/dev/null | head -n 30`,
       `if [ -f OSZICAR ]; then echo '@@OSZ'; awk '/^[A-Z][A-Z][A-Z ]?:/{n++; last=$0; next} /F=/{print $0 " |NE " n; n=0} END{print "@@OSZCUR " n+0; print "@@OSZLAST " last}' OSZICAR | tail -n 400; fi`,
       `if [ -f OUTCAR ]; then echo "@@NIONS $(grep -m1 -o 'NIONS = *[0-9]*' OUTCAR | grep -o '[0-9]*$')"; echo '@@FORCE'; tail -c 30000000 OUTCAR | awk '/TOTAL-FORCE/{b=1;n=0;d=0;next} b{ if ($0 ~ /^ *-+ *$/) { d++; if (d==2) { b=0; m=n; for(i=1;i<=n;i++) k[i]=c[i] } ; next } ; n++; c[n]=$4" "$5" "$6 } END{ for(i=1;i<=m;i++) print k[i] }' | head -n 5000; echo '@@LOOP'; tail -c 30000000 OUTCAR | grep 'LOOP+' | tail -n 5; echo "@@REACHED $(tail -c 30000000 OUTCAR | grep -c 'reached required accuracy')"; fi`,
-      `if [ -f vasp.out ]; then echo '@@VERR'; grep -m 20 -E 'ZBRENT|EDDDAV|ZHEGV|hermitian|SGRCON|POSMAP|rotation matrix|BRIONS|very small|REFUSE|Killed|out of memory|oom-kill|EDWAV|CNORMN|BAD TERMINATION|TOO FEW BANDS|RSPHER' vasp.out; echo '@@TAIL'; tail -n 25 vasp.out; fi`,
+      `if [ -f vasp.out ]; then echo '@@VERR'; grep -m 20 -E 'ZBRENT|EDDDAV|ZHEGV|hermitian|SGRCON|POSMAP|rotation matrix|BRIONS|very small|REFUSE|Killed|out of memory|oom-kill|EDWAV|CNORMN|BAD TERMINATION|TOO FEW BANDS|RSPHER|execvp|command not found|error while loading shared libraries|Unable to locate a modulefile|not enough slots|M_divide' vasp.out; echo '@@TAIL'; tail -n 25 vasp.out; fi`,
       `echo '@@POSCAR'; head -c 400000 POSCAR 2>/dev/null`);
   } else if (j.software === 'xtb') {
     L.push(`L=${q(log)}`, `if [ -f "$L" ]; then`,
@@ -342,6 +343,13 @@ export function patrolReport(j, rawText, { now = Date.now(), hist = [], interval
     R.kind = 'starting'; R.stage = `还没有生成主日志 ${j.mainLog || ''}（程序可能刚启动）`;
     if (el != null && el > 15 * 60) R.alerts.push({ key: 'nolog', level: 'warn', msg: `作业已运行 ${fmtDuration(el)}，但还没有生成 ${j.mainLog}`, fix: '检查作业脚本里的输入/输出文件名与 module load 是否正确；看调度系统输出文件' });
   }
+  // 程序已经退出（作业脚本最后一行打印 QF_DONE 退出码）：直接判为出错，并从调度系统输出 / vasp.out 找原因
+  const schedText = o.sched.map(x => x.lines.join('\n')).join('\n');
+  const exitM = [...schedText.matchAll(/QF_DONE\s+(-?\d+)/g)].pop();
+  const diag = diagnoseFailure([schedText, ...(o.sec.VERR || []), ...(o.sec.TAIL || [])].join('\n'));
+  if (exitM && +exitM[1] !== 0) { R.kind = 'error'; R.stage = `程序已退出（退出码 ${exitM[1]}）${diag && diag.code !== 'exit' ? '：' + diag.title : ''}`; }
+  if (diag && ['exe', 'module', 'lib', 'slots', 'potcar', 'ncore'].includes(diag.code))
+    R.alerts.push({ key: 'diag-' + diag.code, level: 'error', msg: diag.title + (diag.count > 1 ? `（${diag.count} 个进程都报了同样的错）` : ''), fix: diag.fix });
   // 日志长时间不更新
   const mt = Math.max(...[j.mainLog, 'OSZICAR', 'OUTCAR', 'vasp.out'].map(f => o.stat[f]?.mtime || 0));
   if (mt && R.kind !== 'finished' && R.kind !== 'error') {

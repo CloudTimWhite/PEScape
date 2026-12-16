@@ -48,7 +48,7 @@ const calc1 = makeCalc('C2H4O4_aimd');
 const calc2 = makeCalc('C2H4O4_md2');
 fs.writeFileSync(path.join(ud, 'settings.json'), JSON.stringify({
   onboarded: true, recentProjects: [proj],
-  servers: [{ id: 'hpc', name: '单老师集群', host: '127.0.0.1', port: sshd.port, username: 'zhang', auth: 'password', keyPath: '', jump: null, profile: PROFILE }],
+  servers: [{ id: 'hpc', name: '课题组集群', host: '127.0.0.1', port: sshd.port, username: 'zhang', auth: 'password', keyPath: '', jump: null, profile: PROFILE }],
   ui: { theme: process.env.THEME || 'light', layout: { side: true, chat: false, panel: true, sideW: 300, chatW: 380, panelH: 240 } },
 }));
 

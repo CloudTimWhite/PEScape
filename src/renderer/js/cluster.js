@@ -13,6 +13,9 @@ const DETECT = [
   'echo "##SINFO"; (sinfo -h -o "%P|%c|%m|%l|%a|%D" 2>/dev/null | head -20) || true',
   'echo "##LSFQ"; (command -v bqueues >/dev/null && bqueues -w 2>/dev/null | tail -n +2 | head -12) || true',
   'echo "##LSFH"; (command -v lshosts >/dev/null && lshosts -w 2>/dev/null | awk \'NR>1 && $5 ~ /^[0-9]+$/ {print $5" "$6}\' | sort | uniq -c | sort -rn | head -1) || true',
+  // LSF 实际分配的是“槽”：bhosts 的 MAX 列（lshosts 的 ncpus 可能把超线程也算上，偏大）；各队列每个作业的核数上限
+  'echo "##LSFB"; (command -v bhosts >/dev/null && timeout 20 bhosts -w 2>/dev/null | awk \'NR>1 && $2 !~ /unavail|unreach|closed_Adm|closed_Lock|closed_LIM/ && $4 ~ /^[0-9]+$/ {print $4}\' | sort | uniq -c | sort -rn | head -1) || true',
+  'echo "##LSFL"; (command -v bqueues >/dev/null && timeout 20 bqueues -l 2>/dev/null | awk \'/^QUEUE:/{q=$2} /^ *(TASKLIMIT|PROCLIMIT) *$/{getline; n=split($0,a," "); if(n) print q, a[n]}\') || true',
   'echo "##PBSQ"; (command -v qstat >/dev/null && qstat -Q 2>/dev/null | tail -n +3 | head -12) || true',
   'echo "##MODULES"; (module -t avail 2>&1 | grep -iE "gaussian|g16|g09|vasp|xtb|crest|multiwfn|intel|oneapi|openmpi|mpich|impi" | grep -v ":$" | head -60) || true',
   'echo "##WHICH"; for c in g16 vasp_std vasp_gam vasp_ncl xtb crest Multiwfn formchk mpirun srun; do p=$(command -v $c 2>/dev/null) && echo "$c $p"; done; true',
@@ -54,8 +57,19 @@ export function parseDetect(stdout, profileIn = {}) {
     if (q.length && !p.partition) p.partition = (q.find(x => x[0] === 'normal') || q[0])[0];
     const hst = (sec.LSFH?.[0] || '').trim().split(/\s+/);   // "<主机数> <核数> <内存>"
     if (+hst[1]) p.coresPerNode = +hst[1];
+    const slots = +((sec.LSFB?.[0] || '').trim().split(/\s+/)[1] || 0);   // "<主机数> <每节点槽数>"
+    if (slots) p.coresPerNode = slots;
     const mem = (hst[2] || '').match(/([\d.]+)([GMT])/i); if (mem) p.memPerNodeGB = Math.floor(+mem[1] * (/t/i.test(mem[2]) ? 1024 : /m/i.test(mem[2]) ? 1 / 1024 : 1));
-    notes.push(`队列：${q.map(x => x[0]).join('、')}；默认用 ${p.partition}${+hst[1] ? `（每节点 ${p.coresPerNode} 核、${p.memPerNodeGB} GB）` : ''}`);
+    // 队列每个作业的核数上限（TASKLIMIT / PROCLIMIT）：默认核数不超过它，否则提交会被拒（Too many tasks requested）
+    const qlim = Object.fromEntries((sec.LSFL || []).map(l => l.trim().split(/\s+/)).filter(x => x[0] && +x[1]).map(x => [x[0], +x[1]]));
+    const lim = qlim[p.partition];
+    let limNote = '';
+    if (lim) {
+      if (p.coresPerNode > lim) { p.coresPerNode = lim; p.nodes = 1; }
+      else if (p.coresPerNode * (p.nodes || 1) > lim) p.nodes = Math.max(1, Math.floor(lim / p.coresPerNode));
+      limNote = `；队列 ${p.partition} 每个作业最多 ${lim} 核`;
+    }
+    notes.push(`队列：${q.map(x => x[0]).join('、')}；默认用 ${p.partition}${+hst[1] || slots ? `（每节点 ${p.coresPerNode} 核、${p.memPerNodeGB} GB）` : ''}${limNote}`);
   } else if (sec.PBSQ?.length) {
     const q = sec.PBSQ.map(l => l.split(/\s+/)[0]).filter(Boolean);
     if (q.length && !p.partition) p.partition = q[0];

@@ -22,6 +22,9 @@ export function makeFakeCluster(root, { scheduler = 'slurm' } = {}) {
   // 假的 LSF：bsub < job.sh（从标准输入读脚本）、bjobs（支持 -o 自定义格式）、bkill、bqueues、lshosts
   w('bsub', `#!/bin/bash
 f=$(mktemp -p "$PWD" .bsub.XXXXXX); cat > "$f"
+# 队列的 TASKLIMIT（测试时写入 lsf_tasklimit 文件）：申请核数超过上限时和真实 LSF 一样拒收
+n=$(grep -m1 '^#BSUB -n' "$f" | awk '{print $3}'); lim=$(cat ${root}/lsf_tasklimit 2>/dev/null)
+if [ -n "$lim" ] && [ -n "$n" ] && [ "$n" -gt "$lim" ]; then rm -f "$f"; echo "Too many tasks requested. Job not submitted." >&2; exit 255; fi
 id=$(( 7100 + $(wc -l < ${state}) + 1 ))
 name=$(grep -m1 '^#BSUB -J' "$f" | awk '{print $3}'); q=$(grep -m1 '^#BSUB -q' "$f" | awk '{print $3}')
 [ -z "$(grep -m1 '^#BSUB' "$f")" ] && echo "warning: no #BSUB directives" >&2
@@ -42,9 +45,29 @@ echo "$l" | show
 sed -i "s/^$1|\\(.*\\)|RUN|/$1|\\1|EXIT|/" ${state}; echo "Job <$1> is being terminated"
 `);
   w('bqueues', `#!/bin/bash
+if [ "$1" = "-l" ]; then
+  q=\${2:-normal}; lim=$(cat ${root}/lsf_tasklimit 2>/dev/null)
+  echo "QUEUE: $q"; echo "  -- For normal low priority jobs"; echo
+  echo "PARAMETERS/STATISTICS"
+  echo "PRIO NICE STATUS          MAX JL/U JL/P JL/H NJOBS  PEND   RUN SSUSP USUSP  RSV PJOBS"
+  echo " 30   20  Open:Active       -  $(cat ${root}/lsf_userlimit 2>/dev/null || echo -)    -    -     0     0     0     0     0    0     0"
+  echo; [ -n "$lim" ] && { echo " TASKLIMIT"; echo " 1  $lim"; echo; }
+  echo "USERS: all"; echo "HOSTS:  all"; exit 0
+fi
 echo "QUEUE_NAME      PRIO STATUS          MAX JL/U JL/P JL/H NJOBS  PEND   RUN  SUSP"
 echo "normal           30  Open:Active       -    -    -    -     0     0     0     0"
 echo "short            40  Open:Active       -    -    -    -     0     0     0     0"
+`);
+  w('bhosts', `#!/bin/bash
+m=$(cat ${root}/lsf_hostslots 2>/dev/null || echo 40)
+echo "HOST_NAME          STATUS       JL/U    MAX  NJOBS    RUN  SSUSP  USUSP    RSV"
+echo "cn01               ok              -     $m      0      0      0      0      0"
+echo "cn02               ok              -     $m      0      0      0      0      0"
+echo "cn03               unavail         -     $m      0      0      0      0      0"
+`);
+  w('bparams', `#!/bin/bash
+echo "Default Queues:  normal"
+echo "MBD_SLEEP_TIME used for calculations:  10 seconds"
 `);
   w('lshosts', `#!/bin/bash
 echo "HOST_NAME  type  model  cpuf ncpus maxmem maxswp server RESOURCES"

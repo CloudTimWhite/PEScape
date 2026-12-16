@@ -423,9 +423,9 @@ pre.summary { background: var(--bg2); border: 1px solid var(--border); border-ra
 .toast.error { border-left-color: var(--red); } .toast.ok { border-left-color: var(--green); } .toast.warn { border-left-color: var(--amber); }
 .toast.error, .toast.warn { white-space: pre-wrap; word-break: break-word; }
 /* 找不到 POTCAR 时的选择窗口 */
-.potcar-modal .pf-row:hover { background: var(--hover); }
-.potcar-modal .pf-row.sel { border-color: var(--accent) !important; background: var(--accent-weak); }
-.potcar-modal .pf-row.bad { opacity: .8; }
+.potcar-modal .pf-row:hover, .exe-modal .pf-row:hover { background: var(--hover); }
+.potcar-modal .pf-row.sel, .exe-modal .pf-row.sel { border-color: var(--accent) !important; background: var(--accent-weak); }
+.potcar-modal .pf-row.bad, .exe-modal .pf-row.bad { opacity: .8; }
 @keyframes tin { from { transform: translateY(-6px); opacity: 0; } }
 .ctx-menu { position: fixed; z-index: 300; background: var(--bg2); border: 1px solid var(--border2); border-radius: var(--r); padding: 4px; min-width: 200px; box-shadow: var(--shadow-s); }
 .ctx-menu div { padding: 5px 10px 5px 12px; border-radius: var(--r-s); cursor: pointer; white-space: nowrap; display: flex; gap: 24px; justify-content: space-between; }

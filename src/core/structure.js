@@ -536,6 +536,20 @@ export function detectSlab(s, gap = 6) {
   }
   return { isSlab: maxGap > gap, vacuum: maxGap };
 }
+// 三个晶格方向上的最大真空间隙（Å）；三个方向都大于 gap 时是“盒子里的孤立分子”，只需 Γ 点
+export function vacuumGaps(s) {
+  if (!s?.lattice || !s.atoms?.length) return null;
+  return [0, 1, 2].map((i) => {
+    const j = (i + 1) % 3, k = (i + 2) % 3;
+    const n = cross(s.lattice[j], s.lattice[k]); const nh = scale(n, 1 / norm(n));
+    const len = Math.abs(dot(s.lattice[i], nh));
+    const fr = s.atoms.map(a => cartToFrac([a.x, a.y, a.z], s.lattice)[i]).map(v => ((v % 1) + 1) % 1).sort((p, q) => p - q);
+    let g = 0;
+    for (let t = 0; t < fr.length; t++) g = Math.max(g, ((t + 1 < fr.length ? fr[t + 1] : fr[0] + 1) - fr[t]) * len);
+    return g;
+  });
+}
+export const isIsolatedMolecule = (s, gap = 6) => { const g = vacuumGaps(s); return !!g && g.every(x => x > gap); };
 // 按高度把底部若干层（或底部 fraction 比例）固定
 export function fixBottom(s, { layers = 2, tol = 0.6 } = {}) {
   const out = cloneStructure(s);
