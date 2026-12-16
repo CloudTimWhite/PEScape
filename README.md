@@ -7,7 +7,7 @@
 **AI 驱动的计算化学桌面工作台**
 一句话建模 · 生成 Gaussian / VASP / xTB / CREST / Multiwfn 输入 · 提交前自动检查 · 提交到你自己的超算 · 运行中巡检 · 结果与波函数可视化
 
-[![版本](https://img.shields.io/badge/版本-v0.0.1-2FB3A3)](../../releases)
+[![版本](https://img.shields.io/github/v/release/CloudTimWhite/PEScape?label=版本&color=2FB3A3)](../../releases)
 [![许可证](https://img.shields.io/badge/许可证-MIT-D3852A)](LICENSE)
 [![平台](https://img.shields.io/badge/平台-Windows%2010%2F11%20x64-141B24)](../../releases)
 [![Built with Claude](https://img.shields.io/badge/开发-由%20Claude%20协助编写-25877B)](AI_DEVELOPMENT.md)
@@ -134,7 +134,7 @@ https://github.com/user-attachments/assets/91f9a3d6-5078-4684-822c-e92c7e296a41
 
 ## ⬇️ 下载与安装
 
-1. 打开 [Releases 页面](../../releases/latest)，下载 **`PEScape-0.0.1-portable.exe`**（约 107 MB）。
+1. 打开 [Releases 页面](../../releases/latest)，下载 **`PEScape-版本号-portable.exe`**（例如 `PEScape-0.0.2-portable.exe`，约 107 MB）。
 2. 双击运行即可（便携版，不需要安装；每次启动先用几秒解压）。
 3. 第一次运行时 Windows 可能提示“Windows 已保护你的电脑”（因为这个开源小项目还没有购买代码签名证书）：点 **更多信息 → 仍要运行**。
 4. 设置保存在 `%APPDATA%\PEScape`。
@@ -175,7 +175,7 @@ https://github.com/user-attachments/assets/91f9a3d6-5078-4684-822c-e92c7e296a41
 <details>
 <summary><b>支持 macOS / Linux 吗？</b></summary>
 
-v0.0.1 只发布了 Windows 版。源码基于 Electron，理论上可以打包 Linux / macOS 版，但还没有测试——欢迎有条件的朋友帮忙。
+目前只发布了 Windows 版。源码基于 Electron，理论上可以打包 Linux / macOS 版，但还没有测试——欢迎有条件的朋友帮忙。
 </details>
 
 <details>
