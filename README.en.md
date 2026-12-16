@@ -40,4 +40,4 @@ PEScape has no server of its own and collects no usage data; calculation files m
 
 ## License
 
-[MIT](LICENSE). `src/core/ase-surface.js` is adapted from ASE and stays under LGPL-2.1-or-later. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Gaussian, VASP and other names are trademarks of their respective owners; this project is not affiliated with them or with Anthropic.
+[GPL-3.0-or-later](LICENSE) since v0.0.3 (v0.0.2 and earlier: MIT). Copyright (C) 2026 CloudTimWhite. `src/core/ase-surface.js` is adapted from ASE and stays under LGPL-2.1-or-later. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Gaussian, VASP and other names are trademarks of their respective owners; this project is not affiliated with them or with Anthropic.
