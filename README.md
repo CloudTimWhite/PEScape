@@ -8,7 +8,7 @@
 一句话建模 · 生成 Gaussian / VASP / xTB / CREST / Multiwfn 输入 · 提交前自动检查 · 提交到你自己的超算 · 运行中巡检 · 结果与波函数可视化
 
 [![版本](https://img.shields.io/github/v/release/CloudTimWhite/PEScape?label=版本&color=2FB3A3)](../../releases)
-[![许可证](https://img.shields.io/badge/许可证-MIT-D3852A)](LICENSE)
+[![许可证](https://img.shields.io/badge/许可证-GPL--3.0-D3852A)](LICENSE)
 [![平台](https://img.shields.io/badge/平台-Windows%2010%2F11%20x64-141B24)](../../releases)
 [![Built with Claude](https://img.shields.io/badge/开发-由%20Claude%20协助编写-25877B)](AI_DEVELOPMENT.md)
 
@@ -210,7 +210,8 @@ https://github.com/user-attachments/assets/91f9a3d6-5078-4684-822c-e92c7e296a41
 
 ## ⚖️ 许可证与声明
 
-- 本项目以 **[MIT 许可证](LICENSE)** 开源；其中 `src/core/ase-surface.js` 改编自 ASE，保持 **LGPL-2.1-or-later**。第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- 自 v0.0.3 起，本项目以 **[GNU 通用公共许可证 第 3 版或更新版本（GPL-3.0-or-later）](LICENSE)** 开源：可以自由使用（包括商用）、修改和再分发，但**发布修改版或基于它的软件时，必须同样以 GPL 开放源代码**，并保留版权与许可声明。v0.0.2 及以前的版本仍为 MIT 许可证。其中 `src/core/ase-surface.js` 改编自 ASE，保持 **LGPL-2.1-or-later**。第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- Copyright (C) 2026 CloudTimWhite
 - Gaussian 是 Gaussian, Inc. 的注册商标；VASP 是 VASP Software GmbH 的产品；xTB、CREST 由 Grimme 课题组开发；Multiwfn 由卢天开发。本项目与这些软件的权利人没有关联，也不包含它们的任何程序或数据。使用这些软件须遵守各自的许可协议，发表成果时请按要求引用。
 - 本软件按“原样”提供，不对计算结果的正确性作任何保证。
 
