@@ -5,8 +5,10 @@
 //  3) 作业结束却没有主日志：读取调度系统输出与 vasp.out 末尾，说明真正的原因
 // 纯函数，渲染进程与测试共用。只读取 POTCAR 以外的文件。
 import { parseINCAR } from './vasp.js';
-import { parsePOSCAR, isIsolatedMolecule, elementCounts } from './structure.js';
-import { isTransitionMetal, isLanthanide } from './elements.js';
+import { parsePOSCAR, isIsolatedMolecule } from './structure.js';
+import { isTransitionMetal } from './elements.js';
+import { systemOf } from './system.js';
+import { initialMagnetism } from './spin.js';
 
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
@@ -133,8 +135,8 @@ export function runChecks(files, { script = 'job.sh', res = {}, exeNames = {} } 
     if (molecule && nk && nk > 1) out.push({ level: 'warning', file: 'KPOINTS', msg: `孤立分子（三个方向都有超过 6 Å 的真空）只需要 Γ 点，当前 ${mesh.join('×')} 网格只会成倍增加计算量`, fix: 'KPOINTS 改为 Gamma 1 1 1', patch: { file: 'KPOINTS', kind: 'text', text: GAMMA_KPOINTS, label: '改为 Γ 点（1 1 1）' } });
     if (isStd && (nk === 1 || (molecule && nk && nk > 1)) && exeNames.vasp_gam && exeNames.vasp_gam !== exe) out.push({ level: 'info', file: script, msg: `只用 Γ 点时，Γ 点专用版 ${exeNames.vasp_gam} 通常比 ${exe} 快 1.5–2 倍`, fix: `把程序改为 ${exeNames.vasp_gam}（提交时会先确认超算上有这个程序）`, patch: { file: script, kind: 'exe', to: exeNames.vasp_gam, label: `改用 ${exeNames.vasp_gam}` } });
     if (molecule && int('ISPIN') === 2 && st) {
-      const { order } = elementCounts(st);
-      if (!order.some(e => isTransitionMetal(e) || isLanthanide(e))) out.push({ level: 'info', file: 'INCAR', msg: '分子体系设置了 ISPIN = 2：闭壳层分子（电子全部配对）用 ISPIN = 1 可以省约一半时间，也不会收敛到虚假的自旋极化态', fix: '只有自由基、三重态或断键过程才需要 ISPIN = 2；确认是闭壳层再改', patch: { file: 'INCAR', kind: 'incar', set: { ISPIN: 1 }, remove: ['MAGMOM'], label: '改为 ISPIN = 1（删掉 MAGMOM）' } });
+      // 自由基、O₂、磁性元素本来就需要 ISPIN = 2，不提示
+      if (!initialMagnetism(st, systemOf(st)).needed && !st.atoms.some(a => isTransitionMetal(a.el))) out.push({ level: 'info', file: 'INCAR', msg: '分子体系设置了 ISPIN = 2：闭壳层分子（电子全部配对）用 ISPIN = 1 可以省约一半时间，也不会收敛到虚假的自旋极化态', fix: '只有自由基、三重态或断键过程才需要 ISPIN = 2；确认是闭壳层再改', patch: { file: 'INCAR', kind: 'incar', set: { ISPIN: 1 }, remove: ['MAGMOM'], label: '改为 ISPIN = 1（删掉 MAGMOM）' } });
     }
   }
   return out;

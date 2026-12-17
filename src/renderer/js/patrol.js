@@ -2,13 +2,13 @@
 // 在作业面板显示“到哪一步 + 提醒”，可选让 AI 用三行话解读。
 // 巡检只报告：不会自动取消、修改或重新提交作业；这些操作只能由你在面板里点按钮完成。
 import { h, icon } from './dom.js';
-import { state, api, emit, on, log } from './state.js';
+import { state, api, emit, on, log, aiReady } from './state.js';
 import { modal, toast } from './ui.js';
 import { isConnected, ensureConnected } from './remote.js';
 import { openFile } from './editor.js';
 import { patrolCommand, patrolReport, patrolPrompt, fmtDuration } from '../../core/patrol.js';
 
-export const PATROL_DEFAULTS = { enabled: true, interval: 10, ai: 'changes', notify: true };
+export const PATROL_DEFAULTS = { enabled: true, interval: 10, ai: 'off', notify: true };
 export const patrolSettings = () => ({ ...PATROL_DEFAULTS, ...(state.settings?.patrol || {}) });
 const tails = new Map();          // 日志末尾只保存在内存里，不写入 jobs.json
 const running = new Set();
@@ -61,10 +61,10 @@ async function doPatrol(j, { quiet = false, ai = null } = {}) {
     if (R.count != null) j.patrol.hist = [...j.patrol.hist, { t: R.t, n: R.count, kind: R.kind }].slice(-24);
     j.patrol.report = R; j.patrol.last = Date.now(); j.patrol.error = null;
     const changed = !prev || prev.kind !== R.kind;
-    // AI 解读：按设置在“阶段变化或出现新提醒时”或“每次巡检”调用；没有配置 AI 时跳过
+    // AI 解读（默认关闭）：按设置在“阶段变化或出现新提醒时”或“每次巡检”调用；没有密钥时不发送
     const mode = patrolSettings().ai;
     const wantAI = ai ?? (mode === 'always' || (mode === 'changes' && (changed || fresh.length)));
-    if (wantAI && aiConfigured()) await explain(j, R, { quiet: ai == null });
+    if (wantAI && aiReady()) await explain(j, R, { quiet: ai == null });
     await hooks.save(); hooks.render();
     if (fresh.length) notify(j, fresh);
     log(`巡检 ${j.id}（${j.name}）：${R.stage}${R.alerts.length ? '；' + R.alerts.map(a => a.msg).join('；') : ''}`, fresh.some(a => a.level === 'error') ? 'error' : fresh.length ? 'warn' : 'info');
@@ -76,7 +76,6 @@ async function doPatrol(j, { quiet = false, ai = null } = {}) {
     await hooks.save(); return null;
   } finally { running.delete(j); hooks.render(); }
 }
-const aiConfigured = () => !!(state.settings?.llm?.baseUrl && state.settings?.llm?.model);
 async function explain(j, R, { quiet = true } = {}) {
   try {
     const r = await api.llm.chat({ messages: patrolPrompt(j, { ...R, tail: tails.get(j) || [] }) });
@@ -160,7 +159,7 @@ export function openPatrol(j) {
       h('div', {}, h('div', {}, h('b', {}, `${LV[a.level]}　`), a.msg), a.fix ? h('div', { class: 'fix' }, a.fix) : null)))) : h('div', { class: 'dim' }, R ? '没有发现问题' : '—'));
     const aiBox = h('div', { class: 'p-ai' });
     if (j.patrol?.ai) aiBox.append(h('div', { class: 'p-ai-h' }, icon('sparkle'), `AI 解读　${hm(j.patrol.ai.t)}${j.patrol.ai.model ? ' · ' + j.patrol.ai.model : ''}`), ...j.patrol.ai.text.split('\n').map(l => { const m = l.match(/^(进度|提醒|建议)[:：]\s*(.*)$/); return h('div', { class: 'p-ai-l' }, m ? [h('b', {}, m[1] + '：'), m[2]] : l); }));
-    else aiBox.append(h('div', { class: 'dim' }, aiConfigured() ? 'AI 会在阶段变化或出现新提醒时自动解读（可在设置中修改）' : '配置 AI 模型后可自动解读巡检结果'));
+    else aiBox.append(h('div', { class: 'dim' }, patrolSettings().ai === 'off' ? '已关闭。需要时点下面的“让 AI 详细分析”，或在“设置 → 作业巡检”里开启自动解读' : aiReady() ? 'AI 会在阶段变化或出现新提醒时自动解读（可在设置中修改）' : '配置 AI 模型后可自动解读巡检结果'));
     if (j.patrol?.aiError) aiBox.append(h('div', { class: 'perr' }, 'AI 解读失败：' + j.patrol.aiError.slice(0, 120)));
     body.append(h('h4', {}, 'AI 解读'), aiBox);
     const last = j.patrol?.last ? new Date(j.patrol.last) : null;
@@ -175,7 +174,7 @@ export function openPatrol(j) {
     ['running', 'queued', 'submitted', 'unknown'].includes(j.state) && hooks.cancel ? B('取消作业…', async () => { m.close(); await hooks.cancel(j); }, 'btn danger') : null,
     h('span', { style: { flex: 1 } }),
     B('让 AI 详细分析', () => { m.close(); emit('ask-ai', { text: `作业 ${j.id}（${j.name}）正在运行。${patrolStatusText(j)}请读取 @remote:${j.remoteDir}/${j.mainLog} 的最新内容，判断计算是否正常、要不要干预，并给出具体建议。只给建议，不要自动取消或重新提交。` }); }),
-    B('立即巡检', async (e) => { const b = e.currentTarget; b.disabled = true; b.textContent = '巡检中…'; await patrolJob(j, { ai: aiConfigured() ? true : false }); b.disabled = false; b.textContent = '立即巡检'; draw(); }, 'btn primary'),
+    B('立即巡检', async (e) => { const b = e.currentTarget; b.disabled = true; b.textContent = '巡检中…'; await patrolJob(j, { ai: patrolSettings().ai !== 'off' && aiReady() }); b.disabled = false; b.textContent = '立即巡检'; draw(); }, 'btn primary'),
   ].filter(Boolean) });
   draw();
   return m;

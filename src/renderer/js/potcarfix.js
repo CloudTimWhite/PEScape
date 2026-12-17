@@ -15,8 +15,8 @@ export async function savePotcarRoot(serverId, root) {
 
 // 某个库里缺哪些所需的 POTCAR（names 为对照后的名称，如 C、H、Ti_sv）
 export async function missingIn(serverId, root, names) {
-  const r = await api.ssh.exec(serverId, potcarCheckScript(root, names), { timeout: 30000 });
-  return parseMissing(r.stdout);
+  let cmd; try { cmd = potcarCheckScript(root, names); } catch { return names; }        // 路径含不允许的字符：当作不可用
+  return parseMissing((await api.ssh.exec(serverId, cmd, { timeout: 30000 })).stdout);
 }
 
 // 返回选定的库路径（已保存到集群配置）；用户取消返回 null

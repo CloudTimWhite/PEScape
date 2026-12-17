@@ -2,7 +2,7 @@
 //   参数：gjf / INCAR / KPOINTS / 作业脚本的表单。每次改动都在编辑区以红绿对比显示，点“接受并保存”才写入文件
 //   结构：原子列表（与 3D 视窗联动选择）+ 删除、替换、加原子、键长、平移、固定、真空/盒子、扩胞、电荷多重度
 import { h, $, icon, basename, dirname, joinPath, relPath, debounce } from './dom.js';
-import { state, api, emit, on, profileOf } from './state.js';
+import { state, api, emit, on, profileOf, potcarMap } from './state.js';
 import { toast, select, promptDialog, dragGutter, combo } from './ui.js';
 import { activeTab, setPending, pendingText, supportsParams, supportsStruct, acceptPending, rejectPending, layoutEditor, lineDiff } from './editor.js';
 import { setPicked, onViewerAction, resize as resizeViewer } from './viewer.js';
@@ -10,8 +10,10 @@ import { gjfParams, patchGjf, incarGet, incarSet, kpointsRead, kpointsMesh, rewr
 import { readJobScript, patchJobScript, retargetScript, submitCommand } from '../../core/scheduler.js';
 import { JOB_TYPES } from '../../core/gaussian.js';
 import { GAUSSIAN_METHODS, GAUSSIAN_BASIS, GAUSSIAN_SOLVENTS, GAUSSIAN_DISPERSION, GAUSSIAN_SOLVENT_MODELS, methodInfo, VASP_FUNCTIONALS, VASP_FUNCTIONAL_TAGS, vaspFunctionalOf, vaspFunctionalOptions, VASP_IVDW } from '../../core/catalog.js';
-import { sortedAtomsMag, autoKmesh, TASKS } from '../../core/vasp.js';
-import { parseStructure, formula, latticeParams, electronCount, closeContacts, parsePOSCAR, detectSlab, elementCounts } from '../../core/structure.js';
+import { autoKmesh, ldauTags, aimdPlan, compactList } from '../../core/vasp.js';
+import { systemOf, defaultKspacing } from '../../core/system.js';
+import { initialMagnetism } from '../../core/spin.js';
+import { parseStructure, formula, latticeParams, electronCount, closeContacts, parsePOSCAR } from '../../core/structure.js';
 import { applyEdits } from '../../core/molecule.js';
 import { setBond, setAngle, setDihedral, measureBond, measureAngle, measureDihedral, fragmentOf, mirror, addAtCentroid, modRedundantLine } from '../../core/geomedit.js';
 import { mergeProfile } from './calc.js';
@@ -185,16 +187,29 @@ function gjfForm(t, body) {
 const PRESETS = {
   relax: { label: '结构弛豫（含晶胞）', tags: { IBRION: 2, ISIF: 3, NSW: 300, EDIFFG: -0.02, ICHARG: null, LORBIT: null, NEDOS: null, POTIM: null, MDALGO: null, TEBEG: null, TEEND: null, SMASS: null } },
   'relax-fixcell': { label: '结构弛豫（固定晶胞）', tags: { IBRION: 2, ISIF: 2, NSW: 300, EDIFFG: -0.02, ICHARG: null, LORBIT: null, NEDOS: null, POTIM: null, MDALGO: null, TEBEG: null, TEEND: null, SMASS: null } },
-  static: { label: '静态自洽（单点）', tags: { IBRION: -1, NSW: 0, ISIF: null, EDIFFG: null, LCHARG: '.TRUE.', ICHARG: null, POTIM: null, MDALGO: null, TEBEG: null, TEEND: null, SMASS: null } },
+  static: { label: '静态自洽（单点）', tags: { IBRION: -1, NSW: 0, ISIF: null, EDIFFG: null, LCHARG: '.TRUE.', LWAVE: '.TRUE.', ICHARG: null, POTIM: null, MDALGO: null, TEBEG: null, TEEND: null, SMASS: null } },
   dos: { label: '态密度 DOS', tags: { IBRION: -1, NSW: 0, ISIF: null, EDIFFG: null, ICHARG: 11, LORBIT: 11, NEDOS: 3001, ISMEAR: -5, SIGMA: null, LCHARG: '.FALSE.' } },
   band: { label: '能带', tags: { IBRION: -1, NSW: 0, ISIF: null, EDIFFG: null, ICHARG: 11, LORBIT: 11, ISMEAR: 0, SIGMA: 0.05, LCHARG: '.FALSE.' } },
   aimd: { label: 'AIMD（NVT）', tags: { IBRION: 0, NSW: 5000, POTIM: 1.0, MDALGO: 2, SMASS: 0, TEBEG: 300, TEEND: 300, ISYM: 0, ISIF: null, EDIFFG: null, NBLOCK: 1, KBLOCK: 50 } },
-  freq: { label: '振动频率', tags: { IBRION: 5, NFREE: 2, POTIM: 0.015, NSW: 1, ISYM: 0, EDIFF: '1E-07', ISIF: null } },
+  freq: { label: '振动频率', tags: { IBRION: 5, NFREE: 2, POTIM: 0.015, NSW: 1, ISYM: 0, EDIFF: '1E-08', LREAL: '.FALSE.', ISIF: null } },
 };
 async function siblingPOSCAR(t) {
   if (t.remote || t.untitled) return null;
   for (const n of ['POSCAR', 'CONTCAR']) { try { return parsePOSCAR((await api.fs.read(joinPath(dirname(t.path), n))).text); } catch { /* */ } }
   return null;
+}
+// 初始磁矩：按 POSCAR 的原子顺序
+const magmomOf = (pos) => compactList(initialMagnetism(pos, systemOf(pos), potcarMap()).magmom);
+// 换任务：杂化与 meta-GGA 的 DOS / 能带要自洽计算，不写 ICHARG = 11
+const presetTags = (key, tags) => { const o = { ...PRESETS[key].tags }; if (o.ICHARG === 11 && VASP_FUNCTIONALS[vaspFunctionalOf(tags)]?.scf) Object.assign(o, { ICHARG: null, ISMEAR: 0, SIGMA: 0.05 }); return o; };
+// 换泛函：先清掉其他泛函写过的标签（如从 HSE06 换回 PBE 时去掉 LHFCALC / HFSCREEN），再写这一组
+function functionalTags(key, tags) {
+  const f = VASP_FUNCTIONALS[key];
+  const o = { ...Object.fromEntries(VASP_FUNCTIONAL_TAGS.map(k => [k, null])), ...f.tags };
+  if (!f.hybrid && /damped/i.test(tags.ALGO || '')) Object.assign(o, { ALGO: 'Normal', TIME: null });
+  if (f.vdw) o.IVDW = null;
+  if (f.scf && +tags.ICHARG === 11) o.ICHARG = null;             // 这类泛函不能非自洽地读 CHGCAR
+  return o;
 }
 function incarForm(t, body) {
   const tags = incarGet(pendingText(t));
@@ -202,7 +217,7 @@ function incarForm(t, body) {
   const setMany = (o) => apply(t, (base) => incarSet(base, o));
   const spin = async (val) => {
     const o = { ISPIN: val || null };
-    if (+val === 2 && !tags.MAGMOM) { const pos = await siblingPOSCAR(t); if (pos) { const m = sortedAtomsMag(pos); const out = []; let c = 1; for (let i = 1; i <= m.length; i++) { if (i < m.length && m[i] === m[i - 1]) c++; else { out.push(c > 1 ? `${c}*${m[i - 1]}` : String(m[i - 1])); c = 1; } } o.MAGMOM = out.join(' '); } }
+    if (+val === 2 && !tags.MAGMOM) { const pos = await siblingPOSCAR(t); if (pos) o.MAGMOM = magmomOf(pos); }
     if (+val === 1) o.MAGMOM = null;
     setMany(o);
   };
@@ -211,20 +226,20 @@ function incarForm(t, body) {
     placeholder: '例如：改成静态自洽，ENCUT 520，加 D3(BJ)，开自旋，Fe U=5.3',
     onApply: async (p, { notes }) => {
       const o = {};
-      if (p.task && PRESETS[p.task]) Object.assign(o, PRESETS[p.task].tags);
+      if (p.task && PRESETS[p.task]) Object.assign(o, presetTags(p.task, tags));
       if (p.encut) o.ENCUT = p.encut;
-      if (p.gga) o.GGA = p.gga;
+      if (p.gga) Object.assign(o, functionalTags(p.gga, { ...tags, ...o }));
       if (p.ivdw != null) o.IVDW = +p.ivdw ? +p.ivdw : null;
       if (p.ediffg != null) o.EDIFFG = p.ediffg;
       if (p.ncore) o.NCORE = p.ncore;
       if (p.dipole === 'on') Object.assign(o, { LDIPOL: '.TRUE.', IDIPOL: 3 }); if (p.dipole === 'off') Object.assign(o, { LDIPOL: null, IDIPOL: null });
-      if (p.aimdT) Object.assign(o, { TEBEG: p.aimdT, TEEND: p.aimdT }); if (p.aimdSteps) o.NSW = p.aimdSteps;
-      const pos = (p.ispin === 2 || p.ldauText) ? await siblingPOSCAR(t) : null;
-      if (p.ispin) { o.ISPIN = p.ispin; if (p.ispin === 1) o.MAGMOM = null; else if (!tags.MAGMOM && pos) o.MAGMOM = sortedAtomsMag(pos).join(' '); }
+      if (p.aimdT) Object.assign(o, { TEBEG: p.aimdT, TEEND: p.aimdT });
+      const pos = (p.ispin === 2 || p.ldauText || p.task === 'aimd') ? await siblingPOSCAR(t) : null;
+      if (p.task === 'aimd') { const a = aimdPlan(pos, { steps: p.aimdSteps, ps: p.aimdPs, potim: p.aimdPotim }); Object.assign(o, { NSW: a.steps, POTIM: a.potim }); notes.push(`${a.steps} 步 × ${a.potim} fs = ${a.ps} ps`); }
+      if (p.ispin) { o.ISPIN = p.ispin; if (p.ispin === 1) o.MAGMOM = null; else if (!tags.MAGMOM && pos) o.MAGMOM = magmomOf(pos); }
       if (p.ldauText) {
         if (!pos) notes.push('没找到同目录的 POSCAR，无法按元素顺序写 LDAU 参数');
-        else { const U = {}; for (const m of p.ldauText.matchAll(/([A-Z][a-z]?)\s*[:=]\s*([\d.]+)/g)) U[m[1]] = +m[2]; const order = elementCounts(pos).order;
-          Object.assign(o, { LDAU: '.TRUE.', LDAUTYPE: 2, LDAUL: order.map(e => (U[e] ? 2 : -1)).join(' '), LDAUU: order.map(e => U[e] ?? 0).join(' '), LDAUJ: order.map(() => 0).join(' '), LMAXMIX: 4 }); }
+        else { const U = {}; for (const m of p.ldauText.matchAll(/([A-Z][a-z]?)\s*[:=]\s*([\d.]+)/g)) U[m[1]] = +m[2]; Object.assign(o, ldauTags(pos.species, U)); }
       }
       if (p.kspacing) notes.push(`k 点间距 ${p.kspacing}：打开 KPOINTS 在参数面板里按间距重算网格`);
       if (p.nodes || p.walltime) notes.push('节点数与时长属于作业脚本：打开 job.sh 修改');
@@ -233,7 +248,7 @@ function incarForm(t, body) {
     },
   })));
   const preset = select([['', '— 套用任务预设 —'], ...Object.entries(PRESETS).map(([kk, x]) => [kk, x.label])], '', { 'data-k': 'preset' });
-  preset.onchange = () => { if (preset.value) setMany(PRESETS[preset.value].tags); preset.value = ''; render(); };
+  preset.onchange = () => { if (preset.value) setMany(presetTags(preset.value, tags)); preset.value = ''; render(); };
   const ldip = h('input', { type: 'checkbox', checked: /true/i.test(tags.LDIPOL || ''), 'data-k': 'LDIPOL' });
   ldip.onchange = () => setMany(ldip.checked ? { LDIPOL: '.TRUE.', IDIPOL: 3 } : { LDIPOL: null, IDIPOL: null, DIPOL: null });
   const N = (key, attrs = {}) => inp(key, tags[key], set(key), { type: 'number', ...attrs });
@@ -249,13 +264,8 @@ function incarForm(t, body) {
       const opts = [...vaspFunctionalOptions(), ...(cur && !VASP_FUNCTIONALS[cur] ? [[cur, `GGA = ${cur}（当前）`]] : [])];
       const el = select(cur ? opts : [['', '（自定义组合，见左侧）'], ...opts], cur || '', { 'data-k': 'functional' });
       el.onchange = () => {
-        const f = VASP_FUNCTIONALS[el.value]; if (!f) return;
-        // 先清掉其他泛函写过的标签（如从 HSE06 换回 PBE 时去掉 LHFCALC / HFSCREEN），再写这一组
-        const o = Object.fromEntries(VASP_FUNCTIONAL_TAGS.map(k => [k, null]));
-        for (const [k, val] of Object.entries(f.tags)) o[k] = val;
-        if (!f.hybrid && /damped/i.test(tags.ALGO || '')) Object.assign(o, { ALGO: 'Normal', TIME: null });
-        if (f.vdw) o.IVDW = null;
-        setMany(o); render();
+        if (!VASP_FUNCTIONALS[el.value]) return;
+        setMany(functionalTags(el.value, tags)); render();
       };
       return el;
     })(), '会同时写好 GGA / METAGGA / 杂化 / 非局域 vdW 需要的一组标签'),
@@ -282,17 +292,17 @@ function kpointsForm(t, body) {
   const mesh = [...k.mesh];
   const setMesh = (i) => (v) => { mesh[i] = Math.max(1, Math.round(+v || 1)); apply(t, (base) => kpointsMesh(base, mesh, k.gamma)); };
   const gm = h('input', { type: 'checkbox', checked: k.gamma, 'data-k': 'gamma' }); gm.onchange = () => apply(t, (base) => kpointsMesh(base, kpointsRead(base).mesh, gm.checked));
-  const ks = h('input', { type: 'number', step: 0.01, value: 0.25, 'data-k': 'kspacing' });
+  const ks = h('input', { type: 'number', step: 0.01, placeholder: '自动', 'data-k': 'kspacing' });
   const calc = h('button', { class: 'btn sm', onclick: async () => {
     const pos = await siblingPOSCAR(t); if (!pos) return toast('没找到同目录的 POSCAR', 'warn');
-    const m = autoKmesh(pos.lattice, +ks.value || 0.25, { isSlab: detectSlab(pos).isSlab });
+    const sys = systemOf(pos), m = autoKmesh(pos.lattice, +ks.value || defaultKspacing(sys), { vacuum: sys.vacuum });
     apply(t, (base) => kpointsMesh(base, m, kpointsRead(base).gamma)); render();
   } }, '按间距重算');
   body.append(h('div', { class: 'form' },
     h('h4', {}, 'k 点网格'),
     ...row('网格', h('div', { class: 'inline' }, ...[0, 1, 2].map(i => inp('k' + i, mesh[i], setMesh(i), { type: 'number', min: 1, step: 1 })))),
     ...row('', h('label', { class: 'check' }, gm, 'Γ 中心（Gamma）；不勾为 Monkhorst-Pack')),
-    ...row('按间距', h('div', { class: 'inline' }, ks, calc), '间距单位 1/Å（含 2π），读取同目录 POSCAR 的晶格；表面体系 kz 自动为 1')));
+    ...row('按间距', h('div', { class: 'inline' }, ks, calc), '间距单位 1/Å（含 2π），不填时金属 0.2、化合物 0.25；读取同目录 POSCAR，有真空的方向自动为 1')));
 }
 function scriptForm(t, body) {
   const r = readJobScript(pendingText(t));
@@ -511,4 +521,4 @@ export const inspectorState = () => I;
 // 问题面板里的“一键修复”（如删除重复原子）走同一套待确认流程
 export function runStructOp(ops, label = null) { const t = activeTab(); if (!t || !supportsStruct(t)) return toast('当前文件不支持结构编辑', 'warn'); I.open = true; I.tab = 'struct'; save(); op(t, ops, label); }
 export function selectAtoms(list) { sel = new Set(list); setPicked(list); if (I.open && I.tab === 'struct') render(); else syncRows(); }
-void basename; void TASKS;
+void basename;

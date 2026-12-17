@@ -1,6 +1,7 @@
 // xTB / CREST：命令生成、参数校验、输出解析、报错诊断
 import { electronCount, writeXYZ, parseXYZ } from './structure.js';
 import { Z } from './elements.js';
+import { defaultMultiplicity, spinIssue } from './spin.js';
 import { toAscii } from './ascii.js';
 import { XTB_SOLVENTS } from './catalog.js';
 // Windows 上换行可能是 CRLF（\r\n）：解析前统一成 \n
@@ -24,7 +25,7 @@ export const OPT_LEVELS = ['crude', 'sloppy', 'loose', 'lax', 'normal', 'tight',
 // xtb 的 ALPB / GBSA 溶剂关键词（带中文名的完整表在 catalog.js；湿正辛醇是 woctanol）
 export const ALPB_SOLVENTS = XTB_SOLVENTS.map(x => x[0]);
 
-export function defaultUhf(structure, charge = 0) { return electronCount(structure, charge) % 2; }
+export const defaultUhf = (structure, charge = 0) => defaultMultiplicity(structure, charge) - 1;
 
 export function buildXtbJob(structure, opts = {}) {
   const o = { mode: 'opt', gfn: 2, charge: 0, uhf: null, solvent: '', solventModel: 'alpb', optLevel: 'normal', nproc: 8,
@@ -95,9 +96,12 @@ export function readPreoptResult(structure, outText, xyzText) {
   return { structure: s, energy: p.energy, gap: p.gap, converged: p.converged !== false, nIter: p.nIter, rmsd, warnings: p.warnings.slice(0, 3) };
 }
 
+// uhf：实际写进命令的值；spinChosen：这个值是用户选的（不是自动取的）
 export function validateXtbOptions(structure, o = {}) {
   const out = [];
   const charge = +(o.charge || 0), uhf = o.uhf == null ? null : +o.uhf;
+  const si = spinIssue(structure, charge, { chosen: o.spinChosen ?? uhf != null });
+  if (si) out.push(si);
   const ne = electronCount(structure, charge);
   if (uhf != null && (ne - uhf) % 2 !== 0) out.push({ level: 'error', msg: `电子数 ${ne} 与 --uhf ${uhf} 奇偶不一致（未成对电子数应与总电子数同奇偶）`, fix: `--uhf ${ne % 2}` });
   if (uhf != null && uhf > ne) out.push({ level: 'error', msg: '未成对电子数大于总电子数' });

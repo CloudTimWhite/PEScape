@@ -59,9 +59,9 @@ export function analyzeFile(name, text, siblings = {}) {
       }
       case 'outcar': case 'vasp-stdout': case 'oszicar': {
         const files = { outcar: kind === 'outcar' ? text : siblings.OUTCAR || '', oszicar: kind === 'oszicar' ? text : siblings.OSZICAR || '',
-          stdout: kind === 'vasp-stdout' ? text : siblings['vasp.out'] || '', incar: siblings.INCAR || '' };
+          stdout: kind === 'vasp-stdout' ? text : siblings['vasp.out'] || '', incar: siblings.INCAR || '', poscar: siblings.POSCAR || siblings.CONTCAR || '' };
         const s = summarizeVasp(files);
-        res.summary = s.text; res.issues = s.issues;
+        res.summary = s.text; res.issues = s.issues; res.vib = s.outcar?.vib || null;
         if (s.oszicar?.steps.length > 1) res.charts.push({ title: '离子步能量 E0', xlabel: '离子步', ylabel: 'E0 / eV', y: s.oszicar.steps.map(x => x.E0) });
         if (s.oszicar?.md.length > 1) {
           res.charts.push({ title: 'AIMD 温度', xlabel: 'MD 步', ylabel: 'T / K', y: s.oszicar.md.map(x => x.T) });
@@ -148,7 +148,7 @@ export function headline(res, text = '') {
   const p = res.parsed;
   if (res.kind === 'gaussian-log' && p) {
     status = p.error ? { tone: 'error', text: '出错终止 ' + (p.error.link || '') } : p.normal ? { tone: errs ? 'error' : warns ? 'warn' : 'ok', text: '正常结束' + (p.normal > 1 ? `（${p.normal} 段）` : '') } : { tone: 'run', text: '运行中或被中断' };
-    add('最终 SCF 能量', p.finalEnergy?.toFixed(6), 'Eh');
+    if (p.total) add(p.total.label + ' 总能量', p.total.value.toFixed(6), 'Eh'); else add('最终 SCF 能量', p.scfEnergy?.toFixed(6), 'Eh');
     if (p.optSteps?.length) add('几何优化', `${p.optSteps.length} 步`, p.converged ? '已收敛' : '未收敛', p.converged ? 'ok' : 'warn');
     if (p.freqs?.length) add('虚频', p.nImag, `最低 ${Math.min(...p.freqs).toFixed(0)} cm⁻¹`, p.nImag ? 'warn' : 'ok');
     if (p.thermo?.g != null) add('吉布斯自由能 G', p.thermo.g.toFixed(6), 'Eh');
@@ -157,7 +157,9 @@ export function headline(res, text = '') {
   } else if (['outcar', 'oszicar', 'vasp-stdout'].includes(res.kind)) {
     const fin = /General timing and accounting|reached required accuracy/.test(text);
     const e = (text.match(/free {2}energy {3}TOTEN\s*=\s*(-?[\d.]+)/g) || []).pop()?.match(/(-?[\d.]+)$/)?.[1] ?? (text.match(/E0=\s*(-?[\d.E+-]+)/g) || []).pop()?.match(/(-?[\d.E+-]+)$/)?.[1];
-    if (e != null) add('最终能量', (+e).toFixed(5), 'eV');
+    const e0 = (text.match(/energy\(sigma->0\)\s*=\s*-?[\d.]+/g) || []).pop()?.match(/(-?[\d.]+)$/)?.[1];
+    if (e0 != null) add('能量 E0（σ→0）', (+e0).toFixed(5), 'eV'); else if (e != null) add('最终能量', (+e).toFixed(5), 'eV');
+    if (res.vib) { add('虚频', res.vib.nImag, `共 ${res.vib.freqs.length} 个频率`, res.vib.nImag ? 'warn' : 'ok'); add('零点能', res.vib.zpe.toFixed(4), 'eV'); }
     const n = (text.match(/^\s*\d+\s+F=/gm) || []).length; if (n) add('离子步', n);
     if (/reached required accuracy/.test(text)) add('离子弛豫', '已收敛', '', 'ok');
     if (res.kind === 'outcar') status = errs ? { tone: 'error', text: `${errs} 个错误` } : fin ? { tone: warns ? 'warn' : 'ok', text: '已结束' } : { tone: 'run', text: '运行中或被中断' };

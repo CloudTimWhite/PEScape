@@ -19,7 +19,7 @@ PEScape is a Windows desktop app that puts the whole routine of a computational 
 
 - **Build structures from one sentence** – molecules (name / SMILES), multi-component and metal-coordination systems, 372 bulk materials, Miller-index slabs, doping and adsorption; ask the AI to edit the generated structure.
 - **Generate inputs** for Gaussian 16 (104 methods, 60 basis sets, 184 solvents), VASP (14 functionals with complete tag sets), xTB / CREST and Multiwfn.
-- **Check inputs before they cost you queue time** – 46 Gaussian rules with one-click fixes; mandatory checks before saving, AI writes and submission.
+- **Check inputs before they cost you queue time** – 49 Gaussian rules with one-click fixes; mandatory checks before saving, AI writes and submission.
 - **Use your own cluster** over SSH – WinSCP-style site manager (imports WinSCP / PuTTY / OpenSSH configs, jump hosts), automatic cluster-environment detection, Slurm / LSF / PBS submission, a job panel, in-run patrol of running jobs, AI diagnosis of failures and one-click xTB / CREST installation.
 - **Analyse results** – energies, convergence, frequencies, trajectory animation, orbital and density isosurfaces.
 - **Optional AI assistant** (bring your own API key: DeepSeek, Qwen, Kimi, GLM, Ollama, vLLM or any OpenAI-compatible endpoint). Every change is shown as a red/green diff before it is written.

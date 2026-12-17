@@ -29,7 +29,7 @@ const okMsg = (message) => ({ status: 200, body: { model: 'm', choices: [{ messa
 
 test('大模型：参数为对象、content 为数组、思考内容字段都能归一化', async () => {
   const f = fakeFetch([okMsg({ role: 'assistant', content: [{ type: 'text', text: '你' }, { type: 'text', text: '好' }], reasoning_content: '想', tool_calls: [{ id: 'a', function: { name: 'x', arguments: { k: 1 } } }] })]);
-  const r = await chat(f, { baseUrl: 'https://api.example.com/v1/', model: 'm', messages: [], tools: [{}] });
+  const r = await chat(f, { baseUrl: 'https://api.example.com/v1/', apiKey: 'k', model: 'm', messages: [], tools: [{}] });
   assert.equal(r.message.content, '你好');
   assert.equal(r.message.reasoning_content, '想');
   assert.equal(r.message.tool_calls[0].function.arguments, '{"k":1}');

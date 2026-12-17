@@ -8,15 +8,19 @@ import { state, api, emit, on, server, profileOf, log } from './state.js';
 import { modal, toast, confirmDialog } from './ui.js';
 import { ensureConnected, isConnected, upload, uploadBatch, download, go as remoteGo } from './remote.js';
 import { openFile } from './editor.js';
+import { listProjectFiles } from './explorer.js';
 import { mergeProfile, inferSoftware, SOFTWARE } from './calc.js';
 import { submitCommand, parseSubmitOutput, statusCommand, historyCommand, parseStatus, parseHistory, cancelCommand, gaussianScript, vaspScript, retargetScript, readJobScript } from '../../core/scheduler.js';
 import { preflight, cleanComments, checkScript, isAscii, parseResources } from '../../core/ascii.js';
-import { parseEnmaxGrep, validateVaspInputs, potcarPlan } from '../../core/vasp.js';
+import { parseEnmaxGrep, validateVaspInputs, potcarPlan, potcarMismatch, totalElectrons, parseINCAR } from '../../core/vasp.js';
+import { cleanMeta, cleanJobs } from '../../core/calcmeta.js';
+import { shFile } from '../../core/shell.js';
+import { potcarMap } from './state.js';
 import { missingPotcarFiles, retargetPotcar } from '../../core/potcar.js';
 import { isCoreLimitError, explainSubmitError, setScriptCores, capGaussianNproc } from '../../core/limits.js';
 import { runChecks, applyPatch, failureProbeCommand, diagnoseFailure } from '../../core/runcheck.js';
 import { injectEnv } from '../../core/tools.js';
-import { parsePOSCAR, elementCounts } from '../../core/structure.js';
+import { parsePOSCAR, poscarSpecies } from '../../core/structure.js';
 import { analyzeFile } from '../../core/analyze.js';
 import { initPatrol, patrolCell, patrolBar, patrolStatusText } from './patrol.js';
 import { multiwfnLocal, runMultiwfnLocal } from './localrun.js';
@@ -26,7 +30,7 @@ const ACTIVE = new Set(['queued', 'running', 'unknown', 'submitted']);
 const STATE_LABEL = { queued: '排队', running: '运行中', done: '完成', failed: '失败', cancelled: '已取消', unknown: '未知', submitted: '已提交' };
 
 export function initJobs() {
-  on('project', async (root) => { state.jobs = await api.jobs.load(root).catch(() => []); render(); });
+  on('project', async (root) => { state.jobs = cleanJobs(await api.jobs.load(root).catch(() => [])); render(); });
   on('conn', ({ connected }) => { if (connected) refreshJobs({ quiet: true }); });
   on('submit-dir', (d) => submitDir(d));
   timer = setInterval(() => { if (state.jobs.some(j => ACTIVE.has(j.state) && isConnected(j.server))) refreshJobs({ quiet: true }); }, 60000);
@@ -38,8 +42,14 @@ const save = () => (state.root ? api.jobs.save(state.root, state.jobs) : null);
 
 // ---------- 提交 ----------
 async function readMeta(dir) {
-  try { return JSON.parse((await api.fs.read(joinPath(dir, 'qf_calc.json'))).text); } catch { return null; }
+  try { return cleanMeta(JSON.parse((await api.fs.read(joinPath(dir, 'qf_calc.json'))).text)); } catch { return null; }
 }
+// 按当前的 POSCAR 决定要拼哪些 POTCAR：POSCAR 可能在新建计算之后改过元素，不能用当时记下的顺序
+async function currentPotcar(dir, profile) {
+  const species = poscarSpecies((await api.fs.read(joinPath(dir, 'POSCAR'))).text);
+  return { species, plan: potcarPlan(species, { root: profile.potcarRoot, map: potcarMap() }) };
+}
+const potcarMeta = ({ species, plan }) => ({ order: species, names: plan.names });
 async function inferMeta(dir, profile) {
   const { entries } = await api.fs.list(dir);
   const names = entries.filter(e => e.type === 'file').map(e => e.name);
@@ -54,12 +64,10 @@ async function inferMeta(dir, profile) {
       script: names.includes('job.sh') ? null : gaussianScript(profile, { input, name: base, nproc: np, memGB: mem ? (/MB/i.test(mem[2]) ? +mem[1] / 1024 : +mem[1]) : null }) };
   }
   if (sw === 'vasp') {
-    const pos = parsePOSCAR((await api.fs.read(joinPath(dir, 'POSCAR'))).text);
-    const { order } = elementCounts(pos);
-    const plan = potcarPlan(order, { root: profile.potcarRoot, map: state.settings?.potcarMap || {} });
+    const pot = await currentPotcar(dir, profile);
     const name = basename(dir);
-    return { meta: { software: 'vasp', name, mainLog: 'OUTCAR', outputs: ['OUTCAR', 'OSZICAR', 'CONTCAR', 'vasp.out', 'vasprun.xml', 'DOSCAR'], script: 'job.sh', potcar: { order, names: plan.names, command: plan.command, checkCommand: plan.checkCommand } },
-      script: names.includes('job.sh') ? null : vaspScript(profile, { name, potcarCmd: plan.command }) };
+    return { meta: { software: 'vasp', name, mainLog: 'OUTCAR', outputs: ['OUTCAR', 'OSZICAR', 'CONTCAR', 'vasp.out', 'vasprun.xml', 'DOSCAR'], script: 'job.sh', potcar: potcarMeta(pot) },
+      script: names.includes('job.sh') ? null : vaspScript(profile, { name, potcarCmd: pot.plan.command }) };
   }
   return null;
 }
@@ -134,12 +142,12 @@ export async function submitDir(localDir, { auto = false, by = 'user' } = {}) {
   }
   const scriptName = meta.script || 'job.sh';
   if (!scriptText) { try { scriptText = (await api.fs.read(joinPath(localDir, scriptName))).text; } catch { toast('缺少作业脚本 ' + scriptName, 'error'); return null; } }
-  if (meta.software === 'vasp' && meta.potcar?.order?.length) {
-    const plan = potcarPlan(meta.potcar.order, { root: profile.potcarRoot, map: state.settings?.potcarMap || {} });
-    if (plan.command !== meta.potcar.command) {
-      meta = { ...meta, potcar: { ...meta.potcar, names: plan.names, command: plan.command, checkCommand: plan.checkCommand } };
-      scriptText = retargetPotcar(scriptText, plan.command);
-    }
+  if (meta.software === 'vasp') {
+    let pot; try { pot = await currentPotcar(localDir, profile); } catch (e) { toast(e.message, 'error', 10000); if (auto) throw e; return null; }
+    const was = (meta.potcar?.order || []).join(' '), now = pot.species.join(' ');
+    if (was && was !== now) log(`POSCAR 的元素由 ${was} 变为 ${now}，POTCAR 会按现在的 POSCAR 重新拼接：${pot.plan.names.join(' + ')}`, 'warn');
+    meta = { ...meta, potcar: potcarMeta(pot) };
+    scriptText = retargetPotcar(scriptText, pot.plan.command);
   }
   let files = await planFiles(localDir, meta, scriptName);
   if (!files.some(f => f.name === scriptName)) files.push({ name: scriptName, size: scriptText.length, path: joinPath(localDir, scriptName), checked: true, generated: true });
@@ -198,19 +206,19 @@ export async function submitDir(localDir, { auto = false, by = 'user' } = {}) {
     // 记住本地目录 ⇄ 远程目录的对应关系（下次提交、下载结果都用它）
     meta = { ...meta, remoteDir: realDir, server: sid };
     await api.fs.write(joinPath(localDir, 'qf_calc.json'), JSON.stringify(meta, null, 2) + '\n');
-    if (meta.software === 'vasp' && meta.potcar) {
-      const map = state.settings?.potcarMap || {};
+    if (meta.software === 'vasp') {
+      const map = potcarMap(), species = meta.potcar.order;
       // 每次提交都按当前设置重新拼接（先写临时文件，成功才替换），避免沿用上次失败留下的空的或缺元素的 POTCAR
       const concat = async (plan) => {
         const r = await api.ssh.exec(sid, `${plan.command}; echo "##QFRC $?"; ${plan.checkCommand}`, { cwd: realDir });
         return { ok: /##QFRC 0\b/.test(r.stdout), r, g: parseEnmaxGrep(r.stdout) };
       };
-      let plan = potcarPlan(meta.potcar.order, { root: profile.potcarRoot, map });
+      let plan = potcarPlan(species, { root: profile.potcarRoot, map });
       let res = await concat(plan);
       if (!res.ok) {
         const missing = missingPotcarFiles(res.r.stderr);
-        if (res.g.titles.length === meta.potcar.order.length) {
-          log(`按当前 POTCAR 库路径（${profile.potcarRoot}）拼接失败，沿用远程目录里已有的 POTCAR（${res.g.titles.length} 个元素）`, 'warn');
+        if (res.g.titles.length && !potcarMismatch(res.g.titles, species)) {
+          log(`按当前 POTCAR 库路径（${profile.potcarRoot}）拼接失败，沿用远程目录里已有的 POTCAR（元素与 POSCAR 一致：${species.join(' ')}）`, 'warn');
         } else {
           log(`超算上找不到 POTCAR：${(missing.length ? missing.map(x => x.file) : plan.names).join('、')}`, 'warn');
           const { resolvePotcar } = await import('./potcarfix.js');
@@ -218,7 +226,7 @@ export async function submitDir(localDir, { auto = false, by = 'user' } = {}) {
           if (!root) throw new Error(potcarHelp(profile.potcarRoot, missing.length ? missing.map(x => x.name) : plan.names));
           log(`POTCAR 库路径已改为 ${root}（已保存到集群配置）`, 'ok');
           profile.potcarRoot = root;
-          plan = potcarPlan(meta.potcar.order, { root, map });
+          plan = potcarPlan(species, { root, map });
           res = await concat(plan);
           if (!res.ok) throw new Error(`用 ${root} 拼接 POTCAR 仍然失败：${(res.r.stderr || '').trim().split('\n').slice(-2).join(' ')}`);
           // 本地作业脚本里的拼接行也改成新路径，并重新上传
@@ -227,20 +235,18 @@ export async function submitDir(localDir, { auto = false, by = 'user' } = {}) {
           await uploadBatch([{ path: joinPath(localDir, scriptName), name: scriptName }], realDir);
         }
       }
-      if (plan.command !== meta.potcar.command) {
-        meta = { ...meta, potcar: { ...meta.potcar, names: plan.names, command: plan.command, checkCommand: plan.checkCommand } };
-        await api.fs.write(joinPath(localDir, 'qf_calc.json'), JSON.stringify(meta, null, 2) + '\n');
-      }
-      const r = res.r;
-      const g = parseEnmaxGrep(r.stdout);
-      log(`POTCAR 已在超算上生成（${g.titles.length} 个元素，ENMAX 最大 ${g.max} eV）——内容未传回本机`, 'ok');
-      if (g.titles.length !== meta.potcar.order.length) log(`警告：POTCAR 元素数 ${g.titles.length} 与 POSCAR 元素种类 ${meta.potcar.order.length} 不一致`, 'warn');
+      const g = res.g;
+      // 逐段核对 TITEL：VASP 遇到元素不一致只警告一句、照样算完，结果全错，所以这里直接停下
+      const wrong = potcarMismatch(g.titles, species);
+      if (wrong) throw new Error(`${wrong}：两者必须逐段一致，已停止提交。请检查“设置 → VASP POTCAR”里的对照表和 POTCAR 库`);
+      log(`POTCAR 已在超算上生成，元素与 POSCAR 一致（${plan.names.join(' + ')}，ENMAX 最大 ${g.max} eV）——内容未传回本机`, 'ok');
+      await applyCharge({ charge: meta.charge, localDir, realDir, zval: g.zval });
       const vf = {};
       for (const n of ['INCAR', 'KPOINTS', 'POSCAR']) { try { vf[n] = (await api.fs.read(joinPath(localDir, n))).text; } catch { /* */ } }
-      const issues = validateVaspInputs(vf, { enmaxMax: g.max }).filter(i => /ENCUT|ENMAX/.test(i.msg));
+      const issues = validateVaspInputs(vf, { enmaxMax: g.max, potcarNames: plan.names }).filter(i => /ENCUT|ENMAX|冻结在芯里/.test(i.msg));
       const bad = issues.filter(i => i.level === 'error');
-      if (bad.length && !(await confirmDialog('ENCUT 检查', bad.map(i => i.msg + (i.fix ? `（建议：${i.fix}）` : '')).join('\n'), { ok: '仍然提交', danger: true }))) return null;
-      issues.filter(i => i.level !== 'error').forEach(i => log('ENCUT：' + i.msg, 'warn'));
+      if (bad.length && !(await confirmDialog('ENCUT 与赝势检查', bad.map(i => i.msg + (i.fix ? `（建议：${i.fix}）` : '')).join('\n'), { ok: '仍然提交', danger: true }))) return null;
+      issues.filter(i => i.level !== 'error').forEach(i => log(i.msg, 'warn'));
     }
     const cmd = submitCommand(sched, scriptName);
     if (mode === 'upload') {
@@ -250,7 +256,7 @@ export async function submitDir(localDir, { auto = false, by = 'user' } = {}) {
       return null;
     }
     const runSubmit = async () => {
-      const r = await api.ssh.exec(sid, `chmod +x ${scriptName} 2>/dev/null; ${cmd}`, { cwd: realDir });
+      const r = await api.ssh.exec(sid, `chmod +x ${shFile(scriptName)} 2>/dev/null; ${cmd}`, { cwd: realDir });
       const out = `${r.stdout || ''}\n${r.stderr || ''}`.trim();
       return { out, jobId: parseSubmitOutput(sched, out) };
     };
@@ -298,6 +304,31 @@ export async function submitDir(localDir, { auto = false, by = 'user' } = {}) {
   }
 }
 
+// 带电体系：VASP 默认按中性计算，需要按 POTCAR 的价电子数写出 NELECT。INCAR 里已经写了就不改，只核对
+async function applyCharge({ charge: fallback, localDir, realDir, zval }) {
+  const pos = parsePOSCAR((await api.fs.read(joinPath(localDir, 'POSCAR'))).text), charge = pos.charge || fallback || 0;
+  if (!charge) return;
+  const p = joinPath(localDir, 'INCAR'), text = (await api.fs.read(p)).text, { tags } = parseINCAR(text);
+  if (zval.length !== pos.counts.length) { log(`没能读出 POTCAR 的价电子数，带电体系（${charge}）的 NELECT 需要手动设置`, 'warn'); return; }
+  const want = totalElectrons(pos.counts, zval, charge);
+  if ('NELECT' in tags) { if (Math.abs(parseFloat(tags.NELECT) - want) > 1e-3) log(`INCAR 里 NELECT = ${tags.NELECT}，按电荷 ${charge} 计算应为 ${want}，保留你写的值`, 'warn'); return; }
+  await api.fs.write(p, applyPatch(text, { kind: 'incar', set: { NELECT: want } }));
+  await uploadBatch([{ path: p, name: 'INCAR' }], realDir);
+  emit('fs-changed');
+  log(`体系电荷 ${charge > 0 ? '+' : ''}${charge}：INCAR 已写入 NELECT = ${want}（POTCAR 价电子数 − 电荷）`, 'ok');
+}
+
+// 同一项目里其他计算的 ENCUT：截断能不同的总能量不能相减
+async function encutNote(localDir) {
+  const enc = async (p) => { const v = parseFloat(parseINCAR((await api.fs.read(p)).text).tags.ENCUT); return Number.isFinite(v) ? v : null; };
+  try {
+    const mine = await enc(joinPath(localDir, 'INCAR')); if (mine == null) return null;
+    const others = (await listProjectFiles({ filter: (n) => n === 'INCAR', max: 60 })).filter(f => dirname(f.path) !== localDir);
+    const vals = (await Promise.all(others.map(f => enc(f.path).catch(() => null)))).filter(v => v != null && v !== mine);
+    return vals.length ? { level: 'info', file: 'INCAR', msg: `这个计算的 ENCUT 是 ${mine}，本项目另有 ${vals.length} 个计算用了 ${[...new Set(vals)].sort((a, b) => a - b).join('、')}：截断能不同的总能量不能相减`, fix: '要一起比较能量的计算请统一 ENCUT' } : null;
+  } catch { return null; }
+}
+
 // 提交确认：左边是“会发生什么”（连接、上传哪些文件到哪里、执行什么命令）和提交前检查，右边是可编辑的作业脚本
 function submitDialog({ srv, profile, meta, localDir, remoteDir, scriptText, files, scriptName }) {
   return new Promise((resolve) => {
@@ -311,6 +342,7 @@ function submitDialog({ srv, profile, meta, localDir, remoteDir, scriptText, fil
     const btnUp = h('button', { class: 'btn', onclick: () => go('upload') }, icon('upload'), '只上传，到终端手动提交');
     const btnGo = h('button', { class: 'btn primary', onclick: () => go('submit') }, icon('play'), '上传并提交');
     let issues = [], done = false;
+    const peers = meta.software === 'vasp' ? encutNote(localDir) : null;      // 打开对话框时查一次
     const fin = (v) => { if (done) return; done = true; m.close(); resolve(v); };
     const renderFiles = () => {
       fileBox.innerHTML = '';
@@ -329,6 +361,8 @@ function submitDialog({ srv, profile, meta, localDir, remoteDir, scriptText, fil
       issues.push(...checkFiles(texts).filter(i => i.level !== 'info' && i.rule !== 'G-NONASCII'));
       // 能不能跑起来：mpirun -np 与申请核数、NCORE / NPAR / KPAR、k 点与程序版本、分子体系的 ISPIN（带一键修复）
       issues.push(...runChecks(texts, { script: scriptName, res: parseResources(ta.value, sched), exeNames: profile.exe }));
+      if (issues.some(i => i.patch?.file === 'KPOINTS')) issues = issues.filter(i => !/方向是真空，k 点应为 1/.test(i.msg));      // 孤立分子那条带一键修复，不重复提示
+      const pn = await peers; if (pn) issues.push(pn);
       if (!isAscii(rd)) issues.unshift({ level: 'error', msg: `远程目录“${rd}”包含中文或全角字符`, fix: '只用英文、数字、下划线' });
       if (!rd) issues.unshift({ level: 'error', msg: '请填写远程目录' });
       const block = issues.some(i => i.level === 'error' && /危险/.test(i.msg));
@@ -402,7 +436,7 @@ function submitDialog({ srv, profile, meta, localDir, remoteDir, scriptText, fil
       step(2, '在超算上建文件夹并上传勾选的文件', h('div', { class: 'sub-map' }, h('span', { class: 'dim' }, '本地'), h('span', { class: 'mono ell', title: localDir }, localDir)),
         h('div', { class: 'sub-map' }, h('span', { class: 'dim' }, '远程'), rIn, browse, useCur), fileBox,
         h('div', { class: 'dim small' }, '本地文件夹与远程文件夹的对应关系会记在 qf_calc.json 里，下次提交和下载结果都用同一个位置。')),
-      meta.software === 'vasp' ? step(3, '在超算上拼接 POTCAR（内容不传回本机）', h('code', { class: 'mono sub-cmd' }, meta.potcar?.command || '')) : null,
+      meta.software === 'vasp' ? step(3, '在超算上拼接 POTCAR（内容不传回本机）', h('code', { class: 'mono sub-cmd' }, potcarPlan(meta.potcar.order, { root: profile.potcarRoot, map: potcarMap() }).command)) : null,
       step(meta.software === 'vasp' ? 4 : 3, '进入该目录并提交', cmdBox, h('div', { class: 'dim small' }, '选“只上传”则会在底部终端里 cd 到该目录并输入这条命令，由你确认后回车。')),
       step(meta.software === 'vasp' ? 5 : 4, '跟踪', h('div', { class: 'muted' }, `作业号记录在“作业”面板，连接时每 60 秒查询一次${sched === 'lsf' ? '（bjobs）' : sched === 'pbs' ? '（qstat）' : sched === 'slurm' ? '（squeue / sacct）' : ''}；结束后可一键下载结果。`)));
     const right = h('div', { class: 'sub-right' }, h('div', { class: 'sub-head' }, `作业脚本 ${scriptName}`, h('span', { class: 'dim' }, '（可直接修改，提交时保存到本地）')), ta,
@@ -426,7 +460,7 @@ export async function submitRemoteScript(remotePath, { sid = state.serverId } = 
   if (block) { toast('脚本包含危险命令，已阻止提交：' + iss.find(i => /危险/.test(i.msg)).msg, 'error', 8000); return null; }
   const ok = await confirmDialog('提交远程脚本', `将在 ${srv?.name || srv?.host} 上执行：\n\ncd ${dir} && ${cmd}${iss.length ? '\n\n检查提示：\n' + iss.map(i => '• ' + i.msg).join('\n') : ''}`, { ok: '提交', danger: iss.some(i => i.level === 'error') });
   if (!ok) return null;
-  const r = await api.ssh.exec(sid, `chmod +x ${shq(name)} 2>/dev/null; ${cmd}`, { cwd: dir });
+  const r = await api.ssh.exec(sid, `chmod +x ${shFile(name)} 2>/dev/null; ${cmd}`, { cwd: dir });
   const jobId = parseSubmitOutput(profile.scheduler, r.stdout + '\n' + r.stderr);
   if (!jobId) { const msg = submitHelp(profile.scheduler, `${r.stdout || ''}\n${r.stderr || ''}`.trim()); log('提交失败：' + msg, 'error'); toast(msg, 'error', 12000); return null; }
   let sw = 'unknown', mainLog = 'job.log';
@@ -444,7 +478,6 @@ export async function submitRemoteScript(remotePath, { sid = state.serverId } = 
   setTimeout(() => refreshJobs({ quiet: true }), 3000);
   return job;
 }
-const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 // ---------- 状态 ----------
 let refreshing = null;

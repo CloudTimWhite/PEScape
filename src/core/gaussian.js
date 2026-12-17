@@ -1,13 +1,15 @@
 // Gaussian 16：输入生成、输入校验、日志解析、报错诊断
-import { electronCount, formula, makeStructure } from './structure.js';
+import { formula } from './structure.js';
+import { defaultMultiplicity } from './spin.js';
 import { toAscii } from './ascii.js';
 import { normalizeRoute } from './gjf.js';
-import { GAUSSIAN_METHODS, GAUSSIAN_BASIS, GAUSSIAN_SOLVENTS, methodInfo, methodBasisToken } from './catalog.js';
+import { GAUSSIAN_METHODS, GAUSSIAN_BASIS, GAUSSIAN_SOLVENTS, methodInfo, methodBasisToken, dispersionFor } from './catalog.js';
 // Windows 上换行可能是 CRLF（\r\n）：解析前统一成 \n
 const toLF = (t) => String(t ?? '').replace(/\r\n?/g, '\n');
 // 输入检查在规则库里（src/core/rules/gaussian.js）；路由行 / 布局工具在 gjf.js。这里重新导出，保持原有的导入路径可用
 export { validateGaussianInput } from './rules/gaussian.js';
 export { gjfLayout, normalizeRoute, splitRoute, parseRoute } from './gjf.js';
+export { defaultMultiplicity } from './spin.js';
 
 export const JOB_TYPES = {
   opt: { label: '结构优化', en: 'opt', route: 'Opt' },
@@ -28,10 +30,6 @@ export const BASIS_SETS = values(GAUSSIAN_BASIS);
 export const SOLVENTS = values(GAUSSIAN_SOLVENTS);
 export const COMMON_METHODS = ['B3LYP', 'PBE1PBE', 'M062X', 'wB97XD', 'CAM-B3LYP', 'TPSSh', 'BP86', 'PBEPBE', 'B2PLYP', 'HF', 'MP2', 'PM6', 'CBS-QB3'];
 
-export function defaultMultiplicity(structure, charge = 0) {
-  return electronCount(structure, charge) % 2 === 0 ? 1 : 2;
-}
-
 // 生成 Gaussian 输入文件
 export function buildGaussianInput(structure, opts = {}) {
   const o = {
@@ -42,10 +40,11 @@ export function buildGaussianInput(structure, opts = {}) {
   if (!structure || !structure.atoms?.length) throw new Error('结构为空，无法生成 Gaussian 输入');
   const mult = o.multiplicity || defaultMultiplicity(structure, o.charge);
   const jt = JOB_TYPES[o.job] || { route: o.job };
-  // 复合 / 半经验方法不写基组；自带色散、Minnesota 与非 DFT 方法不自动加经验色散
+  // 复合 / 半经验方法不写基组；经验色散只加给 Gaussian 有内置参数的方法
   const mi = methodInfo(o.method);
   const route = ['#p', methodBasisToken(o.method, o.basis), mi.composite ? '' : jt.route];
-  if (o.dispersion && o.dispersion !== 'none' && !mi.noDisp) route.push(`EmpiricalDispersion=${o.dispersion}`);
+  const disp = dispersionFor(o.method, o.dispersion);
+  if (disp !== 'none') route.push(`EmpiricalDispersion=${disp}`);
   if (o.solvent) route.push(`SCRF=(${o.solventModel || 'SMD'},Solvent=${o.solvent})`);
   if (o.extraRoute) route.push(o.extraRoute.trim());
   // 附加关键词里再写一次 Opt / Freq / SCRF… 时合并成一个，不会出现 “Opt=(TS,…) … Opt=(TS,…)”
@@ -101,9 +100,34 @@ export function parseGaussianLog(text) {
   const em = text.match(/Error termination via Lnk1e in \S*?l(\d+)\.exe/);
   if (em) r.error = { link: 'l' + em[1] };
   else if (/Error termination/.test(text)) r.error = { link: '?' };
-  r.finalEnergy = r.scf.length ? r.scf[r.scf.length - 1] : null;
+  r.scfEnergy = r.scf.length ? r.scf[r.scf.length - 1] : null;
+  r.total = methodEnergy(text);
+  r.finalEnergy = r.total?.value ?? r.scfEnergy;
   r.running = !r.normal && !r.error;
   return r;
+}
+
+// SCF 之后还有一步的方法（微扰、耦合簇、双杂化、TD-DFT、复合方法）：日志里最后一次出现的、该方法真正的总能量
+// 返回 { label, value } 或 null（普通 DFT / HF，总能量就是 SCF 能量）
+const N = '(-?\\d*\\.\\d+(?:[DE][+-]?\\d+)?)';
+const METHOD_ENERGY = [                                        // 越靠前优先级越高
+  ['', new RegExp(`^\\s*(CBS-QB3|CBS-APNO|G4MP2|G4|G3MP2|G3|G2) ?(?:\\(0 K\\)|\\(0 K\\) *)?= *${N}(?=\\s)`, 'gmi')],
+  ['CCSD(T)', new RegExp(`\\bCCSD\\(T\\)= *${N}`, 'g')],
+  ['QCISD(T)', new RegExp(`\\bQCISD\\(T\\)= *${N}`, 'g')],
+  ['CCSD / QCISD / CISD', new RegExp(`E\\(Corr\\)= *${N}`, 'gi')],
+  ['', new RegExp(`E2\\([^)]+\\) *= *-?[\\d.DE+-]+ +E\\(([^)]+)\\) *= *${N}`, 'g')],
+  ['MP4', new RegExp(`UMP4\\(SDTQ\\)= *${N}`, 'g')],
+  ['MP3', new RegExp(`EUMP3= *${N}`, 'g')],
+  ['MP2', new RegExp(`EUMP2 *= *${N}`, 'g')],
+  ['激发态', new RegExp(`E\\(TD-HF/TD-(?:DFT|KS)\\) *= *${N}`, 'g')],
+];
+function methodEnergy(text) {
+  for (const [label, re] of METHOD_ENERGY) {
+    const m = [...text.matchAll(re)].pop(); if (!m) continue;
+    const value = +m[m.length - 1].replace(/D/i, 'E');
+    if (Number.isFinite(value)) return { label: label || m[1].trim(), value };
+  }
+  return null;
 }
 
 // ---------- 报错诊断知识库 ----------
@@ -160,10 +184,12 @@ export function summarizeGaussianLog(text) {
   const lines = [];
   lines.push(`状态：${p.normal ? '正常结束' + (p.normal > 1 ? `（${p.normal} 段）` : '') : p.error ? '出错 ' + p.error.link : '运行中或被中断'}`);
   if (p.route) lines.push(`路由：${p.route}`);
-  if (p.finalEnergy != null) lines.push(`最终 SCF 能量：${p.finalEnergy.toFixed(8)} Hartree（${p.scf.length} 次 SCF）`);
+  if (p.total) lines.push(`${p.total.label} 总能量：${p.total.value.toFixed(8)} Hartree（比较能量用这个，不是 SCF 能量）`);
+  if (p.scfEnergy != null) lines.push(`${p.total ? '其中 SCF 能量' : '最终 SCF 能量'}：${p.scfEnergy.toFixed(8)} Hartree（${p.scf.length} 次 SCF）`);
   if (p.optSteps.length) lines.push(`优化：${p.optSteps.length} 步，${p.converged ? '已收敛' : '未收敛'}`);
   if (p.freqs.length) lines.push(`频率：${p.freqs.length} 个，虚频 ${p.nImag} 个，最低 ${Math.min(...p.freqs).toFixed(1)} cm⁻¹`);
   if (p.thermo.g != null) lines.push(`吉布斯自由能 G：${p.thermo.g.toFixed(6)} Hartree；ZPE 校正 ${p.thermo.zpe?.toFixed(6)} Hartree（${(p.thermo.zpe * H2KCAL).toFixed(2)} kcal/mol）`);
+  if (p.thermo.g != null && /scrf/i.test(p.route)) lines.push('溶液中的反应自由能：Gaussian 的 G 对应 1 atm 标准态，换成 1 mol/L 时每个分子加 1.89 kcal/mol（298.15 K）');
   if (p.excited.length) lines.push(`激发态：${p.excited.slice(0, 5).map(e => `S${e.n} ${e.eV.toFixed(2)} eV/${e.nm.toFixed(0)} nm f=${e.f.toFixed(3)}`).join('；')}`);
   for (const i of issues) lines.push(`${i.level === 'ok' ? '✓' : i.level === 'error' ? '✕' : '⚠'} ${i.title}${i.fix ? '：' + i.fix : ''}`);
   return { text: lines.join('\n'), parsed: p, issues };

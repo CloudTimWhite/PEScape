@@ -1,4 +1,5 @@
 // 远程文件浏览器（类 WinSCP）：连接、浏览、上传下载、拖拽、传输队列
+import { safeLocalName } from '../../core/shell.js';
 import { h, $, icon, fileColor, fileBadge, fmtSize, fmtTime, basename, joinPath } from './dom.js';
 import { state, api, emit, on, server, log } from './state.js';
 import { contextMenu, promptDialog, confirmDialog, toast } from './ui.js';
@@ -259,7 +260,7 @@ export async function download(items, localDir, { opts = null, quiet = false } =
     transfers.set(tag, { dir: 'down', name: it.name, frac: 0, state: 'run' });
     renderTransfers();
     try {
-      const r = await api.ssh.download(state.serverId, it.path, joinPath(localDir, it.name), tag, opts);
+      const r = await api.ssh.download(state.serverId, it.path, joinPath(localDir, safeLocalName(it.name)), tag, opts);
       transfers.get(tag).state = 'done'; transfers.get(tag).frac = 1; results.push(r);
       if (!quiet) log(`下载完成：${it.path} → ${r.path}（${r.count} 个文件${r.skipped ? '，已跳过 WAVECAR/CHGCAR/chk 等大文件与 POTCAR' : ''}）`, 'ok');
     } catch (e) { transfers.get(tag).state = 'fail'; transfers.get(tag).err = e.message; log('下载失败：' + e.message, 'error'); toast('下载失败：' + e.message, 'error'); }

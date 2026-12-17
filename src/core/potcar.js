@@ -1,4 +1,5 @@
 // POTCAR 库查找与修复（纯函数，便于单元测试）
+import { shellPath, TOKEN } from './shell.js';
 // 只在超算上列目录、判断 <库>/<元素>/POTCAR 是否存在；从不读取、显示或传回 POTCAR 内容（受 VASP 许可保护）
 
 // 兜底搜索的起点（限深度、限时，避免在大型共享盘上卡住）
@@ -60,8 +61,8 @@ export function missingPotcarFiles(stderr) {
 
 // 检查某个库里是否有所需的各个 POTCAR（在超算上执行，只判断文件是否存在）
 export function potcarCheckScript(root, names) {
-  const r = String(root).replace(/\/+$/, '');
-  return names.map(n => `[ -f "${r}/${n}/POTCAR" ] || echo "MISSING ${n}"`).join('; ') + '; true';
+  const r = shellPath(root, 'POTCAR 库路径');
+  return names.filter(n => TOKEN.test(n)).map(n => `[ -f ${r}/${n}/POTCAR ] || echo "MISSING ${n}"`).join('; ') + '; true';
 }
 export const parseMissing = (text) => [...String(text || '').matchAll(/^MISSING\s+(\S+)/gm)].map(m => m[1]);
 

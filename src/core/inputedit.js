@@ -4,9 +4,7 @@ import { JOB_TYPES, defaultMultiplicity } from './gaussian.js';
 import { gjfLayout, normalizeRoute } from './gjf.js';
 import { parseGJF, parsePOSCAR, writeXYZ, writePOSCAR, parseStructure, detectFormat, electronCount } from './structure.js';
 import { toAscii } from './ascii.js';
-import { methodInfo, methodBasisToken, isNoBasisMethodToken } from './catalog.js';
-
-const noDisp = (m) => methodInfo(m).noDisp;
+import { dispersionFor, methodInfo, methodBasisToken, isNoBasisMethodToken } from './catalog.js';
 
 // ---------- Gaussian 路由行 ----------
 export function tokenizeRoute(route) {
@@ -99,8 +97,9 @@ export function patchGjf(text, ch = {}) {
     let out = [];
     const mb = methodBasisToken(v.method, v.basis);
     const jobToks = changed('job') ? tokenizeRoute((JOB_TYPES[v.job] || { route: v.job }).route) : c.job.map(i => toks[i]);
-    const dispTok = !v.dispersion || v.dispersion === 'none' || noDisp(v.method) ? null
-      : changed('dispersion') || changed('method') || c.disp < 0 ? `EmpiricalDispersion=${v.dispersion}` : toks[c.disp];
+    // 换方法或换色散时按“这个方法有没有参数”处理；没动这两项就保留原样
+    const disp = changed('dispersion') || changed('method') ? dispersionFor(v.method, v.dispersion) : null;
+    const dispTok = disp == null ? (c.disp >= 0 ? toks[c.disp] : null) : disp === 'none' ? null : `EmpiricalDispersion=${disp}`;
     const scrfTok = v.solvent ? (changed('solvent') || changed('solventModel') || c.scrf < 0 ? `SCRF=(${v.solventModel || 'SMD'},Solvent=${v.solvent})` : toks[c.scrf]) : null;
     const other = changed('extraRoute') ? tokenizeRoute(v.extraRoute || '') : c.other.map(i => toks[i]);
     out = [c.prefix || '#p', mb || null, ...jobToks, dispTok, scrfTok, ...other].filter(Boolean);

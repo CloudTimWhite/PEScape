@@ -318,6 +318,9 @@ pre.summary { background: var(--bg2); border: 1px solid var(--border); border-ra
 #chat-ctx { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; flex: none; }
 #chat-ctx .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); cursor: default; height: 22px; }
 #chat-ctx .pill svg.i { width: 13px; height: 13px; }
+#chat-ctx .pill[data-k=ctx-file] { cursor: pointer; }
+#chat-ctx .pill.off { opacity: .55; text-decoration: line-through; }
+#chat-ctx .pill .px { margin-left: 2px; font-size: 13px; line-height: 1; }
 #chat-msgs { flex: 1; overflow: auto; padding: 10px 14px 18px; user-select: text; }
 .msg { margin: 12px 0; }
 .msg.user { display: flex; justify-content: flex-end; }
@@ -449,6 +452,7 @@ pre.summary { background: var(--bg2); border: 1px solid var(--border); border-ra
 .sub-step .st { font-weight: 500; margin-bottom: 4px; }
 .sub-map { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 8px; align-items: center; margin: 4px 0; }
 .sub-map > .mono.ell { grid-column: 2 / 4; }
+.sub-map > :nth-child(4) { grid-column: 2 / 4; justify-self: start; }
 .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .sub-map input { min-width: 0; width: 100%; }
 .sub-files { display: flex; flex-direction: column; gap: 1px; margin: 6px 0 4px; max-height: 180px; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-s); padding: 4px; background: var(--bg); }

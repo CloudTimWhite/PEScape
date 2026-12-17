@@ -20,7 +20,7 @@ export const GAUSSIAN_METHODS = [
     ['M11', 'Minnesota 长程校正杂化'], ['MN12SX', '屏蔽交换'], ['N12SX', '屏蔽交换'],
   ]),
   G('Minnesota 泛函（主族热化学、能垒、非共价）', [
-    ['M062X', 'M06-2X，主族热化学与能垒常用；没有 D3(BJ) 参数，需要时用 GD3', ['m06-2x', 'm06 2x']], ['M06', '含过渡金属体系'], ['M06HF', '100% HF 交换'], ['M06L', '纯 meta-GGA，过渡金属', ['m06-l']],
+    ['M062X', 'M06-2X，主族热化学与能垒常用；没有 D3(BJ) 参数，需要色散时选 D3(零阻尼)', ['m06-2x', 'm06 2x']], ['M06', '含过渡金属体系'], ['M06HF', '100% HF 交换'], ['M06L', '纯 meta-GGA，过渡金属', ['m06-l']],
     ['M05', ''], ['M052X', 'M05-2X', ['m05-2x']], ['M08HX', 'M08-HX', ['m08-hx']], ['MN15', '较新的通用泛函'], ['MN15L', 'MN15-L，纯泛函', ['mn15-l']], ['SOGGA11X', 'SOGGA11-X'], ['M11L', 'M11-L', ['m11-l']], ['MN12L', 'MN12-L'],
   ]),
   G('纯泛函（GGA / meta-GGA，快，可用密度拟合）', [
@@ -29,7 +29,7 @@ export const GAUSSIAN_METHODS = [
     ['N12', ''], ['SOGGA11', ''], ['SVWN5', 'LSDA'], ['SVWN', 'LSDA（VWN3）'],
   ]),
   G('双杂化泛函（高精度单点，需要 MP2 式计算）', [
-    ['B2PLYP', '建议加 GD3BJ'], ['B2PLYPD3', 'B2PLYP-D3，自带色散', ['b2plyp-d3']], ['B2PLYPD', 'B2PLYP-D2'], ['mPW2PLYP', ''], ['mPW2PLYPD', ''], ['DSDPBEP86', '自旋分量缩放双杂化，自带色散'], ['PBE0DH', ''], ['PBEQIDH', ''],
+    ['B2PLYP', '需要色散时用 B2PLYPD3'], ['B2PLYPD3', 'B2PLYP-D3，自带色散', ['b2plyp-d3']], ['B2PLYPD', 'B2PLYP-D2'], ['mPW2PLYP', ''], ['mPW2PLYPD', ''], ['DSDPBEP86', '自旋分量缩放双杂化，自带色散'], ['PBE0DH', ''], ['PBEQIDH', ''],
   ]),
   G('波函数方法', [
     ['HF', 'Hartree-Fock'], ['MP2', '二阶微扰，非共价作用常用'], ['MP3', ''], ['MP4', 'MP4(SDTQ)'], ['MP4(SDQ)', ''], ['CCSD', '耦合簇'], ['CCSD(T)', '“金标准”，只适合小分子单点', ['ccsdt']],
@@ -102,6 +102,9 @@ export const GAUSSIAN_SOLVENTS = [
   { group: 'Gaussian 溶剂表（全部）', items: GAUSSIAN_SOLVENT_NAMES.filter(v => !SOLV_CN[v] && !FORMULA_ALIAS.has(v)).sort((p, q) => p.localeCompare(q)).map(v => ({ v, d: '', a: [] })) },
 ];
 
+// Gaussian 16 内置了哪些方法的 D3 参数（gaussian.com/dft）：其余方法写 EmpiricalDispersion 会报错或没有依据
+const GD3BJ_OK = new Set(['b3lyp', 'blyp', 'pbe1pbe', 'tpsstpss', 'pbepbe', 'bp86', 'b3pw91', 'bmk', 'cam-b3lyp', 'lc-whpbe']);
+const GD3_ONLY = new Set(['m05', 'm052x', 'm06', 'm062x', 'm06l', 'm06hf']);
 // 方法的特点：noBasis（路由行不写基组）、noDisp（不自动加经验色散）
 const flat = (groups) => groups.flatMap(g => g.items.map(x => ({ ...x, group: g.group })));
 const lcSet = (pred) => new Set(flat(GAUSSIAN_METHODS.filter(g => pred(g.group))).map(x => x.v.toLowerCase()));
@@ -112,11 +115,24 @@ export function methodInfo(method) {
   const raw = String(method || '').trim(), key = baseMethod(raw.toLowerCase());
   const noBasis = NO_BASIS.has(key);
   const wave = WAVEFUNCTION.has(key) && key !== 'hf' || /^cas/.test(key);
-  // 自带色散 / Minnesota（没有 D3(BJ) 参数，需要时手动加 GD3）/ 复合、半经验、相关波函数方法：不自动加 EmpiricalDispersion
   const builtinDisp = /^(wb97xd|b97d3?|b2plypd3?|mpw2plypd|apfd|dsdpbep86)$/.test(key);
-  const minnesota = /^(m0[5-8]|m11|mn1[25]|n12|sogga11)/.test(key);
+  const bj = GD3BJ_OK.has(key), zero = bj || GD3_ONLY.has(key);      // 有 D3(BJ) / D3(零阻尼) 参数
   // composite：复合方法本身包含优化与频率，路由行不再加任务关键词
-  return { method: raw, known: KNOWN.has(key), noBasis, composite: COMPOSITE.has(key), noDisp: noBasis || wave || builtinDisp || minnesota, builtinDisp, minnesota };
+  return { method: raw, known: KNOWN.has(key), noBasis, wave, composite: COMPOSITE.has(key), bj, zero, noDisp: !zero, builtinDisp };
+}
+// 想加的色散 → 实际能加的：没有参数的方法返回 'none'。GD2、PFD 等其他写法按用户填的保留
+export function dispersionFor(method, want) {
+  const w = String(want || 'none'), i = methodInfo(method);
+  if (w === 'none' || i.noBasis || i.wave || i.builtinDisp) return 'none';
+  if (w === 'GD3BJ') return i.bj ? w : 'none';
+  if (w === 'GD3') return i.zero ? w : 'none';
+  return w;
+}
+// 为什么没有加（界面提示用）；加了返回 null
+export function dispersionNote(method, want) {
+  if (!want || want === 'none' || dispersionFor(method, want) !== 'none') return null;
+  const i = methodInfo(method);
+  return i.noBasis || i.wave ? '不是 DFT 泛函' : i.builtinDisp ? '已自带色散' : i.zero ? '没有 D3(BJ) 参数，需要色散时选 D3(零阻尼)' : /^b2plyp$/i.test(i.method) ? 'Gaussian 没有它的 D3 参数，需要色散时改用 B2PLYPD3' : 'Gaussian 没有它的 D3 参数';
 }
 // 路由行里的“方法/基组”词：不需要基组的方法只写方法名
 export function methodBasisToken(method, basis) {
@@ -129,18 +145,19 @@ export const isNoBasisMethodToken = (tok) => methodInfo(String(tok || '').replac
 
 // ---------- VASP ----------
 // 泛函 → INCAR 标签（null 表示删除该标签）；note 会写进 INCAR 注释
+// d3：VASP 内置了 D3 阻尼参数（vasp.at/wiki/DFT-D3）；scf：势不能只由电荷密度重建，DOS / 能带要自洽计算，不能用 ICHARG = 11
 export const VASP_FUNCTIONALS = {
-  PE: { label: 'PBE', group: 'GGA', d: '最常用', tags: { GGA: 'PE' } },
-  PS: { label: 'PBEsol', group: 'GGA', d: '固体晶格常数更准', tags: { GGA: 'PS' } },
-  RP: { label: 'RPBE', group: 'GGA', d: '表面吸附能常用', tags: { GGA: 'RP' } },
-  RE: { label: 'revPBE', group: 'GGA', d: '', tags: { GGA: 'RE' } },
+  PE: { label: 'PBE', group: 'GGA', d: '最常用', d3: true, tags: { GGA: 'PE' } },
+  PS: { label: 'PBEsol', group: 'GGA', d: '固体晶格常数更准', d3: true, tags: { GGA: 'PS' } },
+  RP: { label: 'RPBE', group: 'GGA', d: '表面吸附能常用', d3: true, tags: { GGA: 'RP' } },
+  RE: { label: 'revPBE', group: 'GGA', d: '', d3: true, tags: { GGA: 'RE' } },
   PW91: { label: 'PW91', group: 'GGA', d: '', tags: { GGA: '91' } },     // 键不用 '91'：数字键会被 JS 排到最前
   AM: { label: 'AM05', group: 'GGA', d: '', tags: { GGA: 'AM' } },
-  SCAN: { label: 'SCAN', group: 'meta-GGA', d: 'VASP ≥ 5.4.4；POTCAR 需含动能密度（PBE.54 等）', tags: { GGA: null, METAGGA: 'SCAN', LASPH: '.TRUE.' }, note: 'SCAN: VASP >= 5.4.4, start from a PBE WAVECAR if SCF is slow' },
-  R2SCAN: { label: 'r2SCAN', group: 'meta-GGA', d: 'VASP ≥ 6.2；比 SCAN 更稳定', tags: { GGA: null, METAGGA: 'R2SCAN', LASPH: '.TRUE.' }, note: 'r2SCAN: VASP >= 6.2' },
-  SCANRVV10: { label: 'SCAN+rVV10', group: 'meta-GGA + 非局域 vdW', d: 'SCAN 加 rVV10 色散（不要再加 IVDW）', tags: { GGA: null, METAGGA: 'SCAN', LASPH: '.TRUE.', LUSE_VDW: '.TRUE.', BPARAM: 15.7 }, vdw: true, note: 'SCAN+rVV10: needs vdw_kernel.bindat for VASP 5' },
-  HSE06: { label: 'HSE06', group: '杂化', d: '带隙较准；计算量约为 PBE 的数十倍，建议先用 PBE 的 WAVECAR', tags: { GGA: 'PE', LHFCALC: '.TRUE.', HFSCREEN: 0.2, ALGO: 'Damped', TIME: 0.4 }, hybrid: true, note: 'HSE06 hybrid: expensive; restart from a converged PBE WAVECAR' },
-  PBE0: { label: 'PBE0', group: '杂化', d: '25% HF 交换，计算量大', tags: { GGA: 'PE', LHFCALC: '.TRUE.', HFSCREEN: null, ALGO: 'Damped', TIME: 0.4 }, hybrid: true, note: 'PBE0 hybrid: expensive; restart from a converged PBE WAVECAR' },
+  SCAN: { label: 'SCAN', group: 'meta-GGA', d3: true, scf: true, d: 'VASP ≥ 5.4.4；POTCAR 需含动能密度（PBE.54 等）', tags: { GGA: null, METAGGA: 'SCAN', LASPH: '.TRUE.' }, note: 'SCAN: VASP >= 5.4.4, start from a PBE WAVECAR if SCF is slow' },
+  R2SCAN: { label: 'r2SCAN', group: 'meta-GGA', scf: true, d: 'VASP ≥ 6.2；比 SCAN 更稳定', tags: { GGA: null, METAGGA: 'R2SCAN', LASPH: '.TRUE.' }, note: 'r2SCAN: VASP >= 6.2' },
+  SCANRVV10: { label: 'SCAN+rVV10', group: 'meta-GGA + 非局域 vdW', scf: true, d: 'SCAN 加 rVV10 色散（不要再加 IVDW）', tags: { GGA: null, METAGGA: 'SCAN', LASPH: '.TRUE.', LUSE_VDW: '.TRUE.', BPARAM: 15.7 }, vdw: true, note: 'SCAN+rVV10: needs vdw_kernel.bindat for VASP 5' },
+  HSE06: { label: 'HSE06', group: '杂化', scf: true, d: '带隙较准；计算量约为 PBE 的数十倍，建议先用 PBE 的 WAVECAR', tags: { GGA: 'PE', LHFCALC: '.TRUE.', HFSCREEN: 0.2, ALGO: 'Damped', TIME: 0.4 }, hybrid: true, note: 'HSE06 hybrid: expensive; restart from a converged PBE WAVECAR' },
+  PBE0: { label: 'PBE0', group: '杂化', d3: true, scf: true, d: '25% HF 交换，计算量大', tags: { GGA: 'PE', LHFCALC: '.TRUE.', HFSCREEN: null, ALGO: 'Damped', TIME: 0.4 }, hybrid: true, note: 'PBE0 hybrid: expensive; restart from a converged PBE WAVECAR' },
   OPTB86B: { label: 'optB86b-vdW', group: '非局域 vdW 泛函', d: '层状材料、吸附常用（不要再加 IVDW）', tags: { GGA: 'MK', PARAM1: 0.1234, PARAM2: 1.0, LUSE_VDW: '.TRUE.', AGGAC: 0.0, LASPH: '.TRUE.' }, vdw: true, note: 'optB86b-vdW: needs vdw_kernel.bindat for VASP 5' },
   OPTB88: { label: 'optB88-vdW', group: '非局域 vdW 泛函', d: '（不要再加 IVDW）', tags: { GGA: 'BO', PARAM1: 0.1833333333, PARAM2: 0.22, LUSE_VDW: '.TRUE.', AGGAC: 0.0, LASPH: '.TRUE.' }, vdw: true, note: 'optB88-vdW: needs vdw_kernel.bindat for VASP 5' },
   VDWDF2: { label: 'vdW-DF2', group: '非局域 vdW 泛函', d: '（不要再加 IVDW）', tags: { GGA: 'ML', LUSE_VDW: '.TRUE.', ZAB_VDW: -1.8867, AGGAC: 0.0, LASPH: '.TRUE.' }, vdw: true, note: 'vdW-DF2: needs vdw_kernel.bindat for VASP 5' },

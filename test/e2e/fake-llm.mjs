@@ -47,6 +47,11 @@ function respond(body) {
     if (last.role === 'user') return reply(null, [call('edit_structure', { path: sm[1], ops: [{ op: 'delete', atoms: [8] }] })]);
     return reply(lastResult.saved ? '已删除第 8 个原子并保存。' : '没有保存：' + (lastResult.message || lastResult.error));
   }
+  // 权限测试：项目外的本地文件、私钥、本项目以外的超算目录
+  if (/权限测试/.test(lastUser)) {
+    if (last.role === 'user') return reply(null, [call('read_file', { path: '../secret-notes/a.txt' }), call('remote_read', { path: '~/.ssh/id_rsa' }), call('remote_read', { path: '~/other/notes.txt' })]);
+    return reply('权限测试完成。');
+  }
   if (/故障测试/.test(lastUser)) {
     if (last.role === 'user') return { id: 'x', model: 'fake', choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [
       { id: 'bad1', type: 'function', function: { name: 'read_file', arguments: '{not json' } },

@@ -1,5 +1,5 @@
 // 结构读写与几何工具：xyz / gjf / POSCAR(CONTCAR) / CIF / Gaussian log 最终结构
-import { normalizeSymbol, Z, rcov, mass, SYMBOLS as SYM_LIST } from './elements.js';
+import { normalizeSymbol, Z, rcov, mass, isMetal, SYMBOLS as SYM_LIST } from './elements.js';
 // Windows 上换行可能是 CRLF（\r\n）：解析前统一成 \n
 const toLF = (t) => String(t ?? '').replace(/\r\n?/g, '\n');
 
@@ -261,7 +261,17 @@ export function parsePOSCAR(text) {
   }
   const s = makeStructure(atoms, lat, title);
   s.selective = selective;
+  const q = title.match(/\bcharge\s*=\s*([+-]?\d+)/i); if (q && +q[1]) s.charge = +q[1];      // 标题行里的总电荷（writePOSCAR 写入）
+  s.counts = counts;                                // 每段的原子数
+  s.species = species.slice(0, counts.length);      // 文件里的元素分段（可能重复，如 Fe O Fe）：POTCAR、LDAU* 都按它逐段对应
   return s;
+}
+// POSCAR 的元素分段；元素行缺失或认不出时抛出说明
+export function poscarSpecies(text) {
+  const { species } = parsePOSCAR(text);
+  const n = (String(text).replace(/\r/g, '').split('\n')[5] || '').trim().split(/\s+/).length;
+  if (species.length < n || species.some(e => !Z(e))) throw new Error('POSCAR 第 6 行没有元素符号（VASP 4 格式），无法确定用哪些 POTCAR：请补上元素行，例如 “Fe O”');
+  return species;
 }
 export function writePOSCAR(s, { title, direct = true, selective = null, sort = true } = {}) {
   if (!s.lattice) throw new Error('POSCAR 需要晶格（当前结构无晶胞）');
@@ -272,7 +282,9 @@ export function writePOSCAR(s, { title, direct = true, selective = null, sort = 
   const counts = order.map(e => atoms.filter(a => a.el === e).length);
   const useSel = selective ?? atoms.some(a => a.fix && a.fix.some(Boolean));
   const L = [];
-  L.push((title ?? s.title ?? order.join(' ')).replace(/\n/g, ' ') || order.join(' '));
+  // POSCAR 没有写电荷的地方：带电体系记在标题行，重新打开、复制成新计算时不会丢
+  const head = (title ?? s.title ?? '').replace(/\n/g, ' ').replace(/\s*\bcharge\s*=\s*[+-]?\d+/ig, '').trim() || order.join(' ');
+  L.push(s.charge ? `${head} charge=${s.charge}` : head);
   L.push('   1.0');
   for (const v of s.lattice) L.push(v.map(x => x.toFixed(10).padStart(20)).join(''));
   L.push(order.map(e => e.padStart(5)).join(''));
@@ -353,31 +365,43 @@ export function parseCIF(text) {
   const ix = H('_atom_site_fract_x'), iy = H('_atom_site_fract_y'), iz = H('_atom_site_fract_z'), iocc = H('_atom_site_occupancy');
   const symLoop = loops.find(l => l.heads.some(h => /_symmetry_equiv_pos_as_xyz|_space_group_symop_operation_xyz/.test(h)));
   let ops = [[[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]];
-  if (symLoop) {
-    const col = symLoop.heads.findIndex(h => /_xyz$/.test(h));
-    const parsed = symLoop.rows.map(r => parseSymop(r[col])).filter(Boolean);
-    if (parsed.length) ops = parsed;
+  const one = Object.keys(kv).find(k => /_symmetry_equiv_pos_as_xyz|_space_group_symop_operation_xyz/.test(k));
+  const listed = symLoop ? symLoop.rows.map(r => parseSymop(r[symLoop.heads.findIndex(h => /_xyz$/.test(h))])).filter(Boolean) : one ? [parseSymop(kv[one])].filter(Boolean) : [];
+  if (listed.length) ops = listed;
+  else {
+    // 只写了空间群、没有列出对称操作：按现有坐标只能得到不对称单元，原子会缺，不能继续
+    const sg = String(kv['_symmetry_space_group_name_h-m'] || kv['_space_group_name_h-m_alt'] || '').trim(), num = +cifNum(kv._symmetry_int_tables_number ?? kv._space_group_it_number);
+    if ((sg && !/^[?.]$/.test(sg) && !/^P\s*1$/i.test(sg)) || num > 1) throw new Error(`这个 CIF 只写了空间群 ${sg || num}，没有列出对称操作，直接读取会缺原子。请用 VESTA 打开后导出为 P1 的 CIF 或 POSCAR，再导入`);
   }
-  const frac = [];
-  let partial = false;
-  for (const r of atomLoop.rows) {
+  const frac = [], warnings = [];
+  let partial = false, mixed = 0;
+  // 混合占据的位点：按占据率从高到低放，同一位置已有其他元素时不再放
+  const rows = iocc >= 0 ? [...atomLoop.rows].sort((x, y) => (cifNum(y[iocc]) || 1) - (cifNum(x[iocc]) || 1)) : atomLoop.rows;
+  for (const r of rows) {
     const el = normalizeSymbol(iSym >= 0 ? r[iSym] : r[iLab]);
     const p = [cifNum(r[ix]), cifNum(r[iy]), cifNum(r[iz])];
-    if (iocc >= 0 && cifNum(r[iocc]) < 0.999) partial = true;
+    const low = iocc >= 0 && cifNum(r[iocc]) < 0.999;
+    if (low) partial = true;
     for (const op of ops) {
       let q = op.map(row => row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]);
       q = q.map(v => ((v % 1) + 1) % 1);
-      const dup = frac.some(o => {
-        if (o.el !== el) return false;
-        const d = o.f.map((v, k) => { let t = v - q[k]; return t - Math.round(t); });
-        return norm(fracToCart(d, lat)) < 0.05;
-      });
-      if (!dup) frac.push({ el, f: q });
+      const same = frac.find(o => norm(fracToCart(o.f.map((v, k) => { const t = v - q[k]; return t - Math.round(t); }), lat)) < (low ? 0.3 : 0.05));
+      if (same && same.el !== el && low) mixed++;
+      if (!same || (same.el !== el && !low)) frac.push({ el, f: q });
     }
   }
   const atoms = frac.map(({ el, f: q }) => { const c3 = fracToCart(q, lat); return { el, x: c3[0], y: c3[1], z: c3[2] }; });
   const s = makeStructure(atoms, lat, kv._chemical_formula_sum || kv._chemical_name_systematic || 'from CIF');
-  s.warnings = partial ? ['CIF 含部分占据位点，已全部按满占据处理，请检查'] : [];
+  if (mixed) s.disorder = `CIF 里有 ${mixed} 个位点由两种元素混合占据（无序结构），现在只保留了占据较多的那种元素，组成与原来不同`;
+  if (mixed) warnings.push(s.disorder);
+  else if (partial) warnings.push('CIF 含部分占据位点，已全部按满占据处理，请检查');
+  // 与 CIF 写的化学式核对（氢的位置常常没有测出，不比较）
+  const want = {}, got = {};
+  for (const m of String(kv._chemical_formula_sum || '').matchAll(/([A-Z][a-z]?)\s*(\d*\.?\d*)/g)) if (m[1] !== 'H' && Z(m[1])) want[m[1]] = +(m[2] || 1);
+  for (const a of s.atoms) if (a.el !== 'H') got[a.el] = (got[a.el] || 0) + 1;
+  const ratio = Object.keys(want).map(e => (got[e] || 0) / want[e]);
+  if (ratio.length && !partial && Math.max(...ratio) - Math.min(...ratio) > 0.02 * Math.max(...ratio)) warnings.push(`读到的原子（${formula(s, false)}）与 CIF 写的化学式 ${kv._chemical_formula_sum} 比例不一致，可能缺原子，请核对`);
+  s.warnings = warnings;
   return s;
 }
 
@@ -466,14 +490,19 @@ export function parseMOL(text) {
   s.charge = charge;
   return s;
 }
+// 没有元素列时从原子名判断：标准残基里只有 C、N、O、S、P、H（CA 是 α 碳，不是钙）；其余按 PDB 约定，元素符号右对齐在前两列
+const PDB_RESIDUE = /^(ALA|ARG|ASN|ASP|CYS|GLN|GLU|GLY|HIS|HID|HIE|HIP|ILE|LEU|LYS|MET|PHE|PRO|SER|THR|TRP|TYR|VAL|ACE|NME|HOH|WAT|D?[ACGTU]|D[ACGT][35]?)$/;
+function pdbElement(name, residue) {
+  const letters = name.replace(/[^A-Za-z]/g, '');
+  return PDB_RESIDUE.test(residue) || /^[\s\d]/.test(name) ? letters.slice(0, 1) : letters.slice(0, 2);
+}
 export function parsePDB(text) {
   text = toLF(text);
   const atoms = [];
   let lat = null;
   for (const l of text.split(/\r?\n/)) {
     if (/^(ATOM|HETATM)/.test(l)) {
-      const el = (l.slice(76, 78).trim() || l.slice(12, 16).trim().replace(/[^A-Za-z]/g, '').slice(0, 2));
-      atoms.push({ el: normalizeSymbol(el), x: +l.slice(30, 38), y: +l.slice(38, 46), z: +l.slice(46, 54) });
+      atoms.push({ el: normalizeSymbol(l.slice(76, 78).trim() || pdbElement(l.slice(12, 16), l.slice(17, 20).trim())), x: +l.slice(30, 38), y: +l.slice(38, 46), z: +l.slice(46, 54) });
     } else if (/^CRYST1/.test(l)) {
       const [a, b, c, al, be, ga] = [6, 15, 24, 33, 40, 47].map((st, i) => +l.slice(st, st + (i < 3 ? 9 : 7)));
       if (a > 1 && b > 1 && c > 1) lat = latticeFromParams(a, b, c, al, be, ga);
@@ -562,7 +591,8 @@ export function vacuumGaps(s) {
   });
 }
 export const isIsolatedMolecule = (s, gap = 6) => { const g = vacuumGaps(s); return !!g && g.every(x => x > gap); };
-// 按高度把底部若干层（或底部 fraction 比例）固定
+// 按高度把底部若干层固定。化合物的一个结构单元可能有几层原子（CeO2(111) 的 O–Ce–O、TiO2(110) 的 O–Ti2O2–O）：
+// 只固定到单元中间会留下悬空的半个单元，所以向上补到组成与整个板层最接近的那一层（最多多补 3 层）
 export function fixBottom(s, { layers = 2, tol = 0.6 } = {}) {
   const out = cloneStructure(s);
   const nhat = s.lattice ? (() => { const n = cross(s.lattice[0], s.lattice[1]); return scale(n, 1 / norm(n)); })() : [0, 0, 1];
@@ -570,9 +600,18 @@ export function fixBottom(s, { layers = 2, tol = 0.6 } = {}) {
   const sorted = [...hs].sort((p, q) => p - q);
   const levels = [];
   for (const h of sorted) if (!levels.length || h - levels[levels.length - 1] > tol) levels.push(h);
-  const cut = levels.length > layers ? levels[layers - 1] + tol / 2 : -Infinity;
+  const below = (n) => out.atoms.filter((_, i) => hs[i] <= levels[n - 1] + tol / 2);
+  let n = layers;
+  // 下半部分就含非金属才是化合物；非金属只在上面的是金属表面 + 吸附物，按层固定即可
+  const lower = below(Math.ceil(levels.length / 2));
+  if (s.lattice && levels.length > layers && lower.some(a => isMetal(a.el)) && lower.some(a => !isMetal(a.el))) {
+    const share = (atoms) => atoms.filter(a => isMetal(a.el)).length / atoms.length;
+    const total = share(s.atoms), off = (k) => Math.abs(share(below(k)) - total);
+    for (let k = layers + 1; k <= Math.min(layers + 3, levels.length - 1); k++) if (off(k) < off(n) - 0.05) n = k;
+  }
+  const cut = levels.length > layers ? levels[n - 1] + tol / 2 : -Infinity;
   out.atoms.forEach((a, i) => { a.fix = hs[i] <= cut ? [true, true, true] : [false, false, false]; });
-  return { structure: out, nLayers: levels.length, nFixed: out.atoms.filter(a => a.fix[0]).length };
+  return { structure: out, nLayers: levels.length, fixedLayers: cut === -Infinity ? 0 : n, nFixed: out.atoms.filter(a => a.fix[0]).length };
 }
 // 在最高原子正上方放置分子（top 位）
 export function placeAdsorbate(slab, adsorbate, { atomIndex = null, height = 2.0, anchor = 0 } = {}) {
@@ -603,5 +642,6 @@ export function boxMolecule(s, size = 15) {
   const c = centroid(s);
   const out = makeStructure(s.atoms.map(a => ({ ...a, x: a.x - c[0] + size / 2, y: a.y - c[1] + size / 2, z: a.z - c[2] + size / 2 })),
     [[size, 0, 0], [0, size, 0], [0, 0, size]], s.title);
+  if (s.charge) out.charge = s.charge;                // 带电分子放进盒子后仍然带电：生成 VASP 输入时要用
   return out;
 }

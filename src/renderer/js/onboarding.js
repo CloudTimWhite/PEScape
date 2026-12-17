@@ -1,4 +1,5 @@
 // 首次启动向导：① AI 模型 ② 超算 ③ 项目文件夹。每一步都可以跳过，之后可在“设置”里修改
+import { llmKeyName } from '../../core/net.js';
 import { h, $, icon, joinPath } from './dom.js';
 import { state, api, emit, reloadSettings, log } from './state.js';
 import { modal, toast, select, combo } from './ui.js';
@@ -57,7 +58,7 @@ export async function openOnboarding({ force = false } = {}) {
     const urlIn = h('input', { type: 'text', value: a.baseUrl || '', class: 'mono' });
     urlIn.oninput = () => { a.baseUrl = urlIn.value; };
     const provSel = select(Object.entries(prov).map(([k, v]) => [k, v.label]), a.provider);
-    provSel.onchange = () => { const p = prov[provSel.value]; Object.assign(a, { provider: provSel.value, baseUrl: p.baseUrl, model: p.model, strongModel: p.strongModel, ok: false }); aiStep2(); };
+    provSel.onchange = () => { const p = prov[provSel.value]; Object.assign(a, { provider: provSel.value, key: '', baseUrl: p.baseUrl, model: p.model, strongModel: p.strongModel, ok: false }); aiStep2(); };
     const test = h('button', { class: 'btn primary', onclick: async () => {
       test.disabled = true; out.className = 'ob-result'; out.textContent = '正在测试：连接接口并检查函数调用能力…';
       try {
@@ -81,8 +82,8 @@ export async function openOnboarding({ force = false } = {}) {
   }
   async function saveAI() {
     const a = st.ai;
-    await api.settings.set({ llm: { provider: a.provider, baseUrl: a.baseUrl, model: a.model, strongModel: a.strongModel || a.model } });
-    if (a.key) await api.settings.setSecret('llm:apiKey', a.key);
+    await api.settings.set({ llm: { enabled: true, provider: a.provider, baseUrl: a.baseUrl, model: a.model, strongModel: a.strongModel || a.model } });
+    if (a.key) await api.settings.setSecret(llmKeyName(a.baseUrl), a.key);
     await reloadSettings();
   }
 

@@ -4,7 +4,8 @@
 //   · 水合 / 溶剂化：中心离子周围按理想多面体放 n 个溶剂分子，配位原子朝向中心
 // 只做几何初猜：结果用于 xTB 预优化或 DFT 优化 / 过渡态搜索的起点，并给出电荷、多重度与下一步建议。
 import { makeStructure, cloneStructure, centroid, formula, electronCount, add, sub, scale, norm, cross, dot, bonds } from './structure.js';
-import { normalizeSymbol, Z, rcov, isMetal, isTransitionMetal, isLanthanide } from './elements.js';
+import { normalizeSymbol, Z, rcov, isMetal, isLanthanide, isActinide } from './elements.js';
+import { ionUnpaired } from './spin.js';
 
 // ---------- 离子识别 ----------
 export const CN_EL = { 铈: 'Ce', 铁: 'Fe', 铜: 'Cu', 锌: 'Zn', 钴: 'Co', 镍: 'Ni', 锰: 'Mn', 铬: 'Cr', 钠: 'Na', 钾: 'K', 钙: 'Ca', 镁: 'Mg', 锂: 'Li', 银: 'Ag', 金: 'Au', 铂: 'Pt', 钯: 'Pd',
@@ -29,18 +30,7 @@ export function parseIon(token) {
   m = t.match(/^([一-龥])离子$/); if (m && CN_EL[m[1]]) { const d = { Na: 1, K: 1, Li: 1, Ag: 1, Cs: 1, Rb: 1, Ca: 2, Mg: 2, Zn: 2, Cu: 2, Ba: 2, Sr: 2, Ni: 2, Co: 2, Cd: 2, Hg: 2, Pb: 2, Mn: 2, Al: 3, Fe: 3, Cr: 3, La: 3, Ce: 3, Cl: -1, Br: -1, I: -1, F: -1 }[CN_EL[m[1]]]; if (d) return { el: CN_EL[m[1]], charge: d }; }
   return null;
 }
-// 金属离子的未成对电子数（高自旋，八面体近似；只用于给出默认多重度，界面会提示核对）
-const VALENCE_E = (el) => { const z = Z(el); if (z >= 21 && z <= 30) return z - 18; if (z >= 39 && z <= 48) return z - 36; if (z >= 72 && z <= 80) return z - 68; if (z >= 57 && z <= 71) return z - 54; return null; };
-export function ionUnpaired(el, charge) {
-  if (!isMetal(el) || charge <= 0) return 0;
-  if (isLanthanide(el)) { const nf = Math.max(0, Math.min(14, Z(el) - 57 + (3 - charge))); return nf <= 7 ? nf : 14 - nf; }   // Ln³⁺ 为 4fⁿ，n = Z − 57
-  if (isTransitionMetal(el)) {
-    const nd = Math.max(0, Math.min(10, VALENCE_E(el) - charge));
-    if (Z(el) > 36) return [0, 1, 2, 3, 2, 1, 0, 1, 0, 1, 0][nd];   // 4d/5d：八面体低自旋（d⁸ 取平面四方 0）
-    return nd <= 5 ? nd : 10 - nd;                                 // 3d：高自旋
-  }
-  return 0;
-}
+export { ionUnpaired };
 
 // ---------- 反应位点 ----------
 // 返回按“适合作为配位 / 反应位点”排序的原子：羰基 O > sp² N（无 H，2 个邻居）> 自由基 O > 羟基 O / 醚 O > 胺 N > S > 卤素
@@ -100,8 +90,11 @@ function transformed(s, R, origin, shift) {
 const pos = (a) => [a.x, a.y, a.z];
 function minDist(A, Bs) { let m = Infinity; for (const a of A) for (const b of Bs) { const d = norm(sub(pos(a), pos(b))); if (d < m) m = d; } return m; }
 function clashScore(A, Bs) { let sc = 0; for (const a of A) for (const b of Bs) { const d = norm(sub(pos(a), pos(b))); const lim = 0.85 * (rcov(a.el) + rcov(b.el)) + 0.9; if (d < lim) sc += (lim - d) ** 2; } return sc; }
-// 金属离子与配位原子的距离（Å）：共价半径和 × 修正，限制在常见范围
+// 金属离子与配位原子的距离（Å）：常见离子取水合离子的 M–O 距离（其他配位原子按共价半径差修正），其余按共价半径和估计
+const M_O = { Mg2: 2.07, Al3: 1.89, Ti3: 2.03, V2: 2.12, V3: 2.00, Cr2: 2.07, Cr3: 1.97, Mn2: 2.18, Mn3: 2.00, Fe2: 2.13, Fe3: 2.00, Co2: 2.09, Co3: 1.90, Ni2: 2.06, Cu2: 2.00, Zn2: 2.09, Pd2: 2.01, Pt2: 2.01, Pt4: 2.01 };
 export function ionLigandDistance(el, charge, donor) {
+  const known = M_O[el + charge];
+  if (known) return known + rcov(donor) - rcov('O');
   const r = rcov(el) + rcov(donor);
   const k = isLanthanide(el) || ['Th', 'U', 'Ca', 'Sr', 'Ba', 'Na', 'K'].includes(el) ? 0.92 : 0.98;
   return Math.max(1.85, Math.min(2.75, r * k - (charge >= 3 ? 0.04 * (charge - 2) : 0)));
@@ -197,7 +190,7 @@ export function relaxFragments(frags, { restraints = [], center = null, shell = 
 // ---------- 配位数与几何 ----------
 const CN = { Ce: { 4: 8, 3: 9 }, La: 9, Pr: 9, Nd: 9, Sm: 8, Eu: 8, Gd: 8, Tb: 8, Dy: 8, Ho: 8, Er: 8, Tm: 8, Yb: 8, Lu: 8, Th: 9, U: 8, Y: 8, Sc: 6,
   Fe: 6, Co: 6, Ni: 6, Mn: 6, Cr: 6, V: 6, Ti: 6, Cu: { 2: 6, 1: 4 }, Zn: 6, Mg: 6, Ca: 7, Sr: 8, Ba: 8, Li: 4, Na: 6, K: 7, Rb: 8, Cs: 8, Al: 6, Ga: 6, In: 6,
-  Pd: 4, Pt: 4, Au: { 3: 4, 1: 2 }, Ag: 4, Hg: 2, Cd: 6, Pb: 6, Sn: 6, Bi: 8, Ru: 6, Rh: 6, Ir: 6, Os: 6, Mo: 6, W: 6, Zr: 8, Hf: 8 };
+  Pd: { 2: 4, 4: 6 }, Pt: { 2: 4, 4: 6 }, Au: { 3: 4, 1: 2 }, Ag: 4, Hg: 2, Cd: 6, Pb: 6, Sn: 6, Bi: 8, Ru: 6, Rh: 6, Ir: 6, Os: 6, Mo: 6, W: 6, Zr: 8, Hf: 8 };
 const SQUARE = new Set(['Pd2', 'Pt2', 'Au3', 'Ni2sq']);
 export function coordinationNumber(el, charge) { const v = CN[el]; if (v == null) return charge < 0 ? 6 : 6; return typeof v === 'object' ? (v[charge] || Object.values(v)[0]) : v; }
 function polyhedron(n, el, charge) {
@@ -397,7 +390,7 @@ export function assembleComplex(parts, { mode = 'complex', distance = null, ts =
   if ((ne + unp) % 2) { unp = unp ? unp - 1 : 1; notes.push('按总电子数奇偶修正了未成对电子数'); }
   s.charge = charge; s.multiplicity = unp + 1; s.fragments = atoms.map(a => a.frag);
   const mets = items.filter(p => p.ion && isMetal(p.ion.el));
-  if (mets.length) notes.push(`多重度按 ${[...new Set(mets.map(p => `${p.ion.el}${p.ion.charge}+（${ionUnpaired(p.ion.el, p.ion.charge)} 个未成对电子${isLanthanide(p.ion.el) ? '，4f' : Z(p.ion.el) > 36 ? '，低自旋' : '，高自旋'}）`))].join('、')} 估计，请结合实际自旋态核对`);
+  if (mets.length) notes.push(`多重度按 ${[...new Set(mets.map(p => `${p.ion.el}${p.ion.charge}+（${ionUnpaired(p.ion.el, p.ion.charge)} 个未成对电子${isLanthanide(p.ion.el) ? '，4f' : isActinide(p.ion.el) ? '，5f' : Z(p.ion.el) > 36 || (p.ion.el === 'Co' && p.ion.charge === 3) ? '，低自旋' : '，高自旋'}）`))].join('、')} 估计，请结合实际自旋态核对`);
   if (mode === 'reaction' || ts) notes.push(ts ? '这是过渡态搜索的“反应前复合物”初猜：建议先用 xTB 做约束扫描（逐步缩短反应位点距离）找能量最高点，再用 Gaussian Opt=(TS,CalcFC,NoEigenTest) + Freq 确认唯一虚频，最后 IRC 验证；或者分别优化反应物与产物后用 QST2/QST3' : '反应物复合物初猜：建议先用 xTB（GFN2，含溶剂可加 --alpb water）预优化，再做 DFT 优化');
   if (mets.some(p => isLanthanide(p.ion.el) || Z(p.ion.el) > 36)) notes.push(`含 ${[...new Set(mets.map(p => p.ion.el))].join('、')}：Gaussian 中请对该元素用赝势基组（如 def2-TZVP 自带 ECP，或 Gen/GenECP），镧系元素可考虑 Stuttgart 大核 ECP`);
   const nW = items.filter(p => p.solvent).length;

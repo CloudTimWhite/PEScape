@@ -1,16 +1,19 @@
 // 新建计算向导：Gaussian 16 / VASP / xTB·CREST / Multiwfn
 // 左：软件；中：结构与参数；右：生成文件实时预览（可直接改）+ 校验结果 + 3D 预览
 import { h, $, icon, basename, dirname, joinPath, relPath, debounce, esc } from './dom.js';
-import { state, api, emit, profileOf, server, log } from './state.js';
+import { state, api, emit, profileOf, server, log, potcarMap } from './state.js';
 import { modal, toast, confirmDialog, select, combo } from './ui.js';
 import { SOFTWARE, prepareCalc, transformStructure, mergeProfile } from './calc.js';
-import { JOB_TYPES, defaultMultiplicity } from '../../core/gaussian.js';
-import { GAUSSIAN_METHODS, GAUSSIAN_BASIS, GAUSSIAN_SOLVENTS, GAUSSIAN_DISPERSION, GAUSSIAN_SOLVENT_MODELS, methodInfo, vaspFunctionalOptions, VASP_FUNCTIONALS, VASP_IVDW, XTB_SOLVENTS } from '../../core/catalog.js';
-import { TASKS, BAND_PATHS, validateVaspInputs } from '../../core/vasp.js';
-import { XTB_MODES, OPT_LEVELS, defaultUhf, QCG_SOLVENTS, WATER_XYZ } from '../../core/xtb.js';
+import { JOB_TYPES } from '../../core/gaussian.js';
+import { GAUSSIAN_METHODS, GAUSSIAN_BASIS, GAUSSIAN_SOLVENTS, GAUSSIAN_DISPERSION, GAUSSIAN_SOLVENT_MODELS, methodInfo, dispersionNote, vaspFunctionalOptions, VASP_FUNCTIONALS, VASP_IVDW, XTB_SOLVENTS } from '../../core/catalog.js';
+import { TASKS, BAND_PATHS, validateVaspInputs, aimdPlan } from '../../core/vasp.js';
+import { systemOf, systemLabel, defaultKspacing } from '../../core/system.js';
+import { primitiveCell } from '../../core/symmetry.js';
+import { guessSpin } from '../../core/spin.js';
+import { XTB_MODES, OPT_LEVELS, QCG_SOLVENTS, WATER_XYZ } from '../../core/xtb.js';
 import { RECIPES } from '../../core/multiwfn.js';
 import { validateGaussianInput } from '../../core/gaussian.js';
-import { parseStructure, formula, detectSlab, latticeParams, electronCount } from '../../core/structure.js';
+import { parseStructure, formula, latticeParams, electronCount } from '../../core/structure.js';
 import { listProjectFiles, refresh as refreshExplorer, expand } from './explorer.js';
 import { openFile } from './editor.js';
 import { miniViewer } from './viewer.js';
@@ -24,8 +27,8 @@ import { gateFiles, checkable } from './gate.js';
 const STRUCT_RE = /\.(xyz|gjf|com|cif|vasp|log|out|fchk|fch)$|^(POSCAR|CONTCAR)/i;
 const DEFAULTS = {
   gaussian: { job: 'optfreq', method: 'B3LYP', basis: 'def2SVP', dispersion: 'GD3BJ', solvent: '', solventModel: 'SMD', charge: 0, multiplicity: '', nproc: '', mem: '', extraRoute: '', extraSections: '', title: '' },
-  vasp: { task: 'relax-fixcell', gga: 'PE', encut: '', kspacing: 0.25, ispin: 'auto', ivdw: 12, dipole: 'auto', ldauText: '', smearing: 'auto', ncore: '', nodes: '', bandPath: 'fcc',
-    aimdT: 300, aimdSteps: 5000, aimdPotim: '', thermostat: 'nose', chgcarFrom: '', ediffg: -0.02, extraText: '' },
+  vasp: { task: 'relax-fixcell', gga: 'PE', encut: '', kspacing: '', ispin: 'auto', ivdw: 12, dipole: 'auto', ldauText: '', smearing: 'auto', ncore: '', nodes: '', bandPath: 'auto',
+    aimdT: 300, aimdSteps: 5000, aimdPs: '', aimdPotim: '', thermostat: 'nose', chgcarFrom: '', ediffg: -0.02, extraText: '' },
   xtb: { mode: 'opt', gfn: 2, charge: 0, uhf: '', solvent: '', solventModel: 'alpb', optLevel: 'normal', ewin: 6, mdTemp: 298.15, mdTime: 50, nproc: '', extra: '', qcgSolvent: '水', nsolv: 10, qcgEnsemble: false, qcgNofix: false },
   multiwfn: { recipe: 'adch', source: 'calc', calcDir: '', wfnFile: '', remotePath: '', nproc: '', customSeq: '' },
 };
@@ -93,7 +96,7 @@ export async function openWizard({ software = 'gaussian', structurePath = null, 
   const S = (key, opts) => bind(key, select(opts, P()[key]), (v) => (/^-?\d+(\.\d+)?$/.test(v) ? +v : v));
   // 可选可输的下拉框：点开显示全部选项（分组 + 说明），打字才过滤；也可以输入列表外的写法
   // 换方法时，“是否需要基组 / 是否自动加色散”变了才重画表单（不打断在其他输入框里的操作）
-  const methodShape = (m) => { const i = methodInfo(m); return `${i.noBasis}|${i.noDisp}|${i.composite}`; };
+  const methodShape = (m) => { const i = methodInfo(m); return `${i.noBasis}|${i.bj}|${i.zero}|${i.composite}`; };
   const C = (key, options, attrs = {}) => {
     const shape0 = methodShape(P().method);      // 画表单时的状态
     const up = (v) => { P()[key] = v; update(); };
@@ -124,7 +127,7 @@ export async function openWizard({ software = 'gaussian', structurePath = null, 
     if (W.raw) {
       const s = W.raw;
       const lp = s.lattice ? latticeParams(s.lattice) : null;
-      out.push(...row('信息', h('div', { class: 'muted' }, `${formula(s)} · ${s.atoms.length} 原子 · ${electronCount(s, 0)} 电子${lp ? ` · a=${lp.a.toFixed(2)} b=${lp.b.toFixed(2)} c=${lp.c.toFixed(2)}` : ' · 分子'}${s.lattice && detectSlab(s).isSlab ? ' · 表面模型' : ''}${s.charge ? ` · 文件中电荷 ${s.charge}` : ''}${s.multiplicity > 1 ? ` · 多重度 ${s.multiplicity}` : ''}`)));
+      out.push(...row('信息', h('div', { class: 'muted' }, `${formula(s)} · ${s.atoms.length} 原子 · ${electronCount(s, 0)} 电子${lp ? ` · a=${lp.a.toFixed(2)} b=${lp.b.toFixed(2)} c=${lp.c.toFixed(2)}` : ' · 分子'}${s.lattice ? ` · ${systemLabel(systemOf(s))}` : ''}${s.charge ? ` · 文件中电荷 ${s.charge}` : ''}${s.multiplicity > 1 ? ` · 多重度 ${s.multiplicity}` : ''}`)));
       // 分子体系：DFT 之前先用 GFN2-xTB 预优化（本机或超算登录节点）
       if (!s.lattice && s.atoms.length > 1 && W.sw !== 'vasp') {
         const st = h('span', { class: 'dim', style: { fontSize: '12px' } }, W.preNote || '');
@@ -174,19 +177,19 @@ export async function openWizard({ software = 'gaussian', structurePath = null, 
   // 描述需求 → 自动填写（规则即时识别；“AI 分析”调用大模型）
   const WIZ_KEYS = {
     gaussian: ['job', 'method', 'basis', 'dispersion', 'solvent', 'solventModel', 'charge', 'multiplicity', 'nproc', 'mem', 'extraRoute', 'walltime'],
-    vasp: ['task', 'encut', 'kspacing', 'ispin', 'ivdw', 'gga', 'ldauText', 'dipole', 'ediffg', 'aimdT', 'aimdSteps', 'nodes', 'ncore', 'walltime'],
+    vasp: ['task', 'encut', 'kspacing', 'ispin', 'ivdw', 'gga', 'ldauText', 'dipole', 'ediffg', 'aimdT', 'aimdSteps', 'aimdPs', 'aimdPotim', 'nodes', 'ncore', 'walltime'],
     xtb: ['mode', 'gfn', 'solvent', 'solventModel', 'charge', 'uhf', 'optLevel', 'ewin', 'mdTemp', 'mdTime', 'nproc', 'walltime'],
     multiwfn: ['recipe', 'nproc'],
   };
   const intent = intentBox({
     software: () => W.sw, current: () => ({ ...P() }),
-    context: () => (W.raw ? `${formula(W.raw)}，${W.raw.atoms.length} 个原子${W.raw.lattice ? (detectSlab(W.raw).isSlab ? '，表面模型' : '，周期性晶体') : '，分子'}` : '还没有选择结构'),
+    context: () => (W.raw ? `${formula(W.raw)}，${W.raw.atoms.length} 个原子${W.raw.lattice ? `，${systemLabel(systemOf(W.raw))}` : '，分子'}` : '还没有选择结构'),
     placeholder: '用一句话描述需求，例如：M06-2X/def2-TZVP 优化加频率，SMD 水溶剂，带一个负电荷；或：Pt(111) 吸附 CO 固定晶胞弛豫，D3(BJ)，ENCUT 450',
     onSwitch: (sw) => { W.sw = sw; W.edited = {}; renderNav(); },
     onApply: (params) => {
       const p = P();
       for (const k of WIZ_KEYS[W.sw] || []) if (params[k] !== undefined) p[k] = k === 'ispin' ? params[k] : k === 'dipole' ? params[k] : params[k];
-      if (W.sw === 'gaussian' && params.extraRoute && p.extraRoute !== params.extraRoute) p.extraRoute = params.extraRoute;
+      if (W.sw === 'vasp' && params.aimdSteps !== undefined) p.aimdPs = '';              // 明确给了步数：不再按总时长换算
       renderForm(); update();
     },
   });
@@ -197,21 +200,22 @@ export async function openWizard({ software = 'gaussian', structurePath = null, 
     if (W.sw !== 'multiwfn') f.append(...structureSection());
     const p = P();
     if (W.sw === 'gaussian') {
-      const ne = W.raw ? electronCount(W.raw, +p.charge || 0) : null;
+      const ne = W.raw ? electronCount(W.raw, +p.charge || 0) : null, spin = W.raw ? guessSpin(W.raw, +p.charge || 0) : null;
       f.append(h('h4', {}, 'Gaussian 计算'),
         ...row('任务', S('job', Object.entries(JOB_TYPES).map(([k, v]) => [k, v.label]))),
         ...row('方法 / 泛函', C('method', GAUSSIAN_METHODS), `共 ${GAUSSIAN_METHODS.reduce((n, g) => n + g.items.length, 0)} 种，点 ▾ 看全部；开壳层可写 U 前缀（如 UB3LYP）`),
         ...(methodInfo(p.method).noBasis ? row('基组', h('div', { class: 'muted' }, `${p.method} 自带基组，路由行只写方法名${methodInfo(p.method).composite ? '；复合方法本身包含优化与频率，不再加任务关键词' : ''}`))
           : row('基组', C('basis', GAUSSIAN_BASIS), '含重元素可用 def2 系列；Gen / GenECP 需在下方“附加段”写基组')),
-        ...row('色散', S('dispersion', GAUSSIAN_DISPERSION), methodInfo(p.method).noDisp && p.dispersion !== 'none' ? `${p.method} 不自动加经验色散（${methodInfo(p.method).builtinDisp ? '已自带色散' : methodInfo(p.method).minnesota ? 'Minnesota 泛函没有 D3(BJ) 参数，需要时写在附加关键词里：EmpiricalDispersion=GD3' : '非 DFT 方法'}）` : null),
+        ...row('色散', (() => { const e = S('dispersion', GAUSSIAN_DISPERSION); e.addEventListener('change', () => renderForm()); return e; })(), dispersionNote(p.method, p.dispersion) ? `不会写入：${p.method} ${dispersionNote(p.method, p.dispersion)}` : null),
         ...row('溶剂', h('div', { class: 'inline' }, C('solvent', withGas(GAUSSIAN_SOLVENTS), { placeholder: '气相' }), S('solventModel', GAUSSIAN_SOLVENT_MODELS))),
-        ...row('电荷 / 多重度', h('div', { class: 'inline' }, I('charge', { type: 'number' }), I('multiplicity', { type: 'number', placeholder: W.raw ? `自动：${defaultMultiplicity(W.raw, +p.charge || 0)}` : '自动' })), ne != null ? `电子数 ${ne}（${ne % 2 ? '奇数→多重度应为偶数' : '偶数→多重度应为奇数'}）` : null),
+        ...row('电荷 / 多重度', h('div', { class: 'inline' }, I('charge', { type: 'number' }), I('multiplicity', { type: 'number', placeholder: spin ? `自动：${spin.multiplicity}` : '自动' })), ne != null ? `电子数 ${ne}（${ne % 2 ? '奇数→多重度应为偶数' : '偶数→多重度应为奇数'}）${spin.note ? `；${spin.note}` : ''}` : null),
         ...row('核数 / 内存', h('div', { class: 'inline' }, I('nproc', { type: 'number', placeholder: String(Math.min(mergeProfile(profileOf()).coresPerNode, 32)) }), I('mem', { placeholder: '自动，如 32GB' }))),
         ...row('附加关键词', I('extraRoute', { placeholder: '如 Int=UltraFine  Pop=NBO  Stable=Opt' })),
         ...row('附加段', bind('extraSections', h('textarea', { rows: 3, placeholder: 'ModRedundant 扫描坐标 / Gen 基组 / 其他附加输入段' }, p.extraSections))),
         ...row('标题', I('title', { placeholder: '自动（只用英文）' })));
     } else if (W.sw === 'vasp') {
-      const isSlab = W.raw?.lattice && detectSlab(W.raw).isSlab;
+      const sys = W.raw?.lattice ? systemOf(W.raw) : null, isSlab = !!sys?.slab;
+      const fn = VASP_FUNCTIONALS[p.gga] || {};
       f.append(h('h4', {}, '结构处理'));
       if (W.raw && !W.raw.lattice) f.append(...row('盒子', opIn('box', { step: 1, min: 8 }), '分子没有晶胞，将放入立方盒子（Å）'));
       if (W.raw?.lattice) {
@@ -219,26 +223,27 @@ export async function openWizard({ software = 'gaussian', structurePath = null, 
         const scIn = (i) => { const e = h('input', { type: 'number', min: 1, max: 8, value: sc[i] }); e.oninput = () => { W.ops.supercell[i] = Math.max(1, +e.value || 1); update(); }; return e; };
         f.append(...row('扩胞', h('div', { class: 'inline' }, scIn(0), scIn(1), scIn(2))),
           ...row('真空层', opIn('vacuum', { placeholder: isSlab ? '保持' : '体相（不加）', step: 1 }), isSlab ? '已识别为表面模型；填写数值可重设 c 方向真空层（Å）' : '填写数值会把体相变成表面（沿 c 方向加真空）'),
-          ...row('固定底层', opIn('fixLayers', { min: 0, max: 10, step: 1 }), '按高度分层，固定最底部 N 层（Selective dynamics）'));
+          ...row('固定底层', opIn('fixLayers', { min: 0, max: 10, step: 1 }), '按高度分层，固定最底部 N 层；化合物会自动补全到完整的结构单元'));
         const ads = select([['', '— 不加吸附物 —'], ...structFiles.filter(x => /\.(xyz|gjf|com|log)$/i.test(x.name)).map(x => [x.path, x.rel])], W.ops.adsorbatePath);
         ads.onchange = () => { W.ops.adsorbatePath = ads.value; loadAdsorbate(ads.value); };
         f.append(...row('吸附物', ads), ...(W.ops.adsorbatePath ? row('吸附高度', opIn('height', { step: 0.1 }), '放在表面最高原子（靠近中心的 top 位）正上方，单位 Å；第一个原子为锚点') : []));
       }
       f.append(h('h4', {}, 'VASP 计算'),
         ...row('任务', S('task', Object.entries(TASKS).map(([k, v]) => [k, v.label]))),
-        ...row('泛函', (() => { const e = S('gga', vaspFunctionalOptions()); e.addEventListener('change', () => renderForm()); return e; })(), VASP_FUNCTIONALS[p.gga]?.hybrid ? '杂化泛函计算量约为 PBE 的数十倍；建议先用 PBE 弛豫，再用其 WAVECAR 做杂化单点' : null),
-        ...row('色散修正', VASP_FUNCTIONALS[p.gga]?.vdw ? h('div', { class: 'muted' }, `${VASP_FUNCTIONALS[p.gga].label} 已含非局域色散，不再加 IVDW`) : S('ivdw', VASP_IVDW)),
-        ...row('ENCUT', I('encut', { type: 'number', placeholder: '自动（提交前按 POTCAR ENMAX 复核）' })),
-        ...row('k 点间距', I('kspacing', { type: 'number', step: 0.01 }), '1/Å，越小越密；表面自动 kz=1'),
-        ...row('自旋', S('ispin', [['auto', '自动（含过渡金属则开）'], [1, '关闭 ISPIN=1'], [2, '开启 ISPIN=2']])),
-        ...row('展宽', S('smearing', [['auto', '自动'], [0, 'Gaussian (0)'], [1, 'Methfessel-Paxton (1)'], [2, 'Methfessel-Paxton 二阶 (2)'], [-1, 'Fermi (-1)'], [-5, '四面体 Blöchl (-5)']])),
+        ...row('泛函', (() => { const e = S('gga', vaspFunctionalOptions()); e.addEventListener('change', () => renderForm()); return e; })(), fn.hybrid ? '杂化泛函计算量约为 PBE 的数十倍；建议先用 PBE 弛豫并做静态自洽，再从它的波函数开始' : null),
+        ...row('色散修正', fn.vdw ? h('div', { class: 'muted' }, `${fn.label} 已含非局域色散，不再加 IVDW`) : S('ivdw', VASP_IVDW), !fn.vdw && !fn.d3 && [11, 12].includes(+p.ivdw) ? `不会写入：VASP 没有 ${fn.label} 的 D3 参数` : null),
+        ...row('ENCUT', I('encut', { type: 'number', placeholder: '自动：520（提交前按 POTCAR 复核）' })),
+        ...row('k 点间距', I('kspacing', { type: 'number', step: 0.01, placeholder: sys ? `自动：${defaultKspacing(sys, p.task)}` : '自动' }), '1/Å，越小越密；有真空的方向自动只取 1 个 k 点。正式计算前请做 k 点收敛测试'),
+        ...row('自旋', S('ispin', [['auto', '自动（磁性元素、自由基和 O₂ 打开）'], [1, '关闭 ISPIN=1'], [2, '开启 ISPIN=2']])),
+        ...row('展宽', S('smearing', [['auto', sys ? `自动（${sys.metal ? '金属：1' : '化合物 / 分子：0'}）` : '自动'], [0, 'Gaussian (0)'], [1, 'Methfessel-Paxton (1)'], [2, 'Methfessel-Paxton 二阶 (2)'], [-1, 'Fermi (-1)'], [-5, '四面体 Blöchl (-5)']])),
         ...row('偶极修正', S('dipole', [['auto', '自动（表面开）'], ['on', '开启'], ['off', '关闭']])),
         ...row('DFT+U', I('ldauText', { placeholder: '如 Fe:5.3, Co:3.3（留空不加）' })),
         ...row('收敛 EDIFFG', I('ediffg', { type: 'number', step: 0.01 })));
-      if (p.task === 'aimd') f.append(h('h4', {}, 'AIMD'), ...row('温度 (K)', I('aimdT', { type: 'number' })), ...row('步数', I('aimdSteps', { type: 'number' })),
+      if (p.task === 'aimd') f.append(h('h4', {}, 'AIMD'), ...row('温度 (K)', I('aimdT', { type: 'number' })), ...row('步数', (() => { const e = I('aimdSteps', { type: 'number', placeholder: p.aimdPs ? `自动：${aimdPlan(W.raw, { ps: p.aimdPs, potim: p.aimdPotim }).steps}（总时长 ${p.aimdPs} ps）` : '5000' }); if (p.aimdPs) e.value = ''; e.addEventListener('input', () => { p.aimdPs = ''; }); return e; })()),
         ...row('步长 POTIM', I('aimdPotim', { type: 'number', step: 0.1, placeholder: '自动（含 H 0.5 fs，否则 1 fs）' })), ...row('热浴', S('thermostat', [['nose', 'Nosé-Hoover'], ['andersen', 'Andersen'], ['langevin', 'Langevin']])));
-      if (p.task === 'band') f.append(...row('高对称路径', S('bandPath', Object.keys(BAND_PATHS))));
-      if (p.task === 'dos' || p.task === 'band') f.append(...row('CHGCAR 来源', I('chgcarFrom', { placeholder: '超算上自洽计算的目录，如 ~/qforge/proj/static' }), '作业开始前会把那里的 CHGCAR 复制过来'));
+      if (p.task === 'band') f.append(...row('高对称路径', S('bandPath', [['auto', '自动（按晶胞识别）'], ...Object.keys(BAND_PATHS)])));
+      // DOS / 能带从前一步取 CHGCAR；杂化泛函从 PBE 的 WAVECAR 开始（可选，收敛更快）
+      if (fn.hybrid || (['dos', 'band'].includes(p.task) && !fn.scf)) f.append(...row('前一步目录', I('chgcarFrom', { placeholder: '超算上静态自洽的目录，如 ~/proj/static' }), fn.hybrid ? '可选：作业开始前把那里 PBE 的 WAVECAR 复制过来，收敛更快' : '作业开始前会把那里的 CHGCAR 复制过来'));
       f.append(h('h4', {}, '资源'), ...row('节点数', I('nodes', { type: 'number', placeholder: String(mergeProfile(profileOf()).nodes) })), ...row('NCORE', I('ncore', { type: 'number', placeholder: '不设置' })),
         ...row('其他标签', bind('extraText', h('textarea', { rows: 2, placeholder: '每行一个，如 NELM = 200' }, p.extraText))));
     } else if (W.sw === 'xtb') {
@@ -246,7 +251,7 @@ export async function openWizard({ software = 'gaussian', structurePath = null, 
       f.append(h('h4', {}, 'xTB / CREST 计算'),
         ...row('任务', S('mode', Object.entries(XTB_MODES).map(([k, v]) => [k, v.label]))),
         ...row('方法', S('gfn', [[2, 'GFN2-xTB（推荐）'], [1, 'GFN1-xTB'], [0, 'GFN0-xTB'], ['ff', 'GFN-FF（力场）']])),
-        ...row('电荷 / 未成对电子', h('div', { class: 'inline' }, I('charge', { type: 'number' }), I('uhf', { type: 'number', placeholder: W.raw ? `自动：${defaultUhf(W.raw, +p.charge || 0)}` : '自动' }))),
+        ...row('电荷 / 未成对电子', h('div', { class: 'inline' }, I('charge', { type: 'number' }), I('uhf', { type: 'number', placeholder: W.raw ? `自动：${guessSpin(W.raw, +p.charge || 0).multiplicity - 1}` : '自动' }))),
         ...row('溶剂', h('div', { class: 'inline' }, S('solvent', [['', '气相'], ...XTB_SOLVENTS.map(([k, cn]) => [k, `${k}（${cn}）`])]), S('solventModel', [['alpb', 'ALPB'], ['gbsa', 'GBSA']]))));
       if (!crest) f.append(...row('优化精度', S('optLevel', OPT_LEVELS)));
       if (p.mode === 'crest') f.append(...row('能量窗口', I('ewin', { type: 'number' }), 'kcal/mol，保留该窗口内的构象'));
@@ -317,11 +322,11 @@ export async function openWizard({ software = 'gaussian', structurePath = null, 
     const p = { ...P() };
     if (W.sw === 'gaussian') { if (p.multiplicity === '') delete p.multiplicity; if (p.nproc === '') delete p.nproc; if (!p.mem) delete p.mem; p.charge = +p.charge || 0; }
     if (W.sw === 'vasp') {
-      const o = { task: p.task, gga: p.gga, ivdw: +p.ivdw || 0, kspacing: +p.kspacing || 0.25, ispin: p.ispin, smearing: p.smearing, ediffg: +p.ediffg || -0.02, bandPath: p.bandPath, walltime: p.walltime,
-        dipole: p.dipole === 'on' ? true : p.dipole === 'off' ? false : 'auto', potcarMap: state.settings?.potcarMap || {} };
+      const o = { task: p.task, gga: p.gga, ivdw: +p.ivdw || 0, kspacing: +p.kspacing || null, ispin: p.ispin, smearing: p.smearing, ediffg: +p.ediffg || -0.02, bandPath: p.bandPath, walltime: p.walltime,
+        dipole: p.dipole === 'on' ? true : p.dipole === 'off' ? false : 'auto', potcarMap: potcarMap() };
       if (p.encut) o.encut = +p.encut; if (p.ncore) o.ncore = +p.ncore; if (p.nodes) o.nodes = +p.nodes;
       if (p.ldauText.trim()) { const U = {}; for (const m of p.ldauText.matchAll(/([A-Z][a-z]?)\s*[:=]\s*([\d.]+)/g)) U[m[1]] = +m[2]; o.ldau = { enabled: true, U }; }
-      if (p.task === 'aimd') o.aimd = { temperature: +p.aimdT || 300, steps: +p.aimdSteps || 5000, potim: p.aimdPotim === '' ? null : +p.aimdPotim, thermostat: p.thermostat };
+      if (p.task === 'aimd') o.aimd = { temperature: +p.aimdT || 300, steps: +p.aimdSteps || 5000, ps: +p.aimdPs || null, potim: p.aimdPotim === '' ? null : +p.aimdPotim, thermostat: p.thermostat };
       const extra = {}; for (const l of (p.extraText || '').split('\n')) { const m = l.match(/^\s*([A-Za-z_0-9]+)\s*=\s*(.+?)\s*$/); if (m) extra[m[1].toUpperCase()] = m[2]; }
       o.extra = extra; o.chgcarFrom = p.chgcarFrom;
       return o;
@@ -362,7 +367,6 @@ export async function openWizard({ software = 'gaussian', structurePath = null, 
       if (!W.name && W.sw === 'multiwfn') opts.name = 'mwfn_' + (P().recipe || 'job');
       if (W.sw === 'xtb' && opts.mode === 'crest_qcg') opts.qcgSolventXyz = await qcgSolventXyz(P().qcgSolvent || '水');
       const r = prepareCalc(W.sw, s, opts, profileOf());
-      if (W.sw === 'vasp' && opts.chgcarFrom) r.files['job.sh'] = r.files['job.sh'].replace(/^(\[ -s POTCAR \])/m, `[ -s CHGCAR ] || cp ${opts.chgcarFrom.replace(/\/+$/, '')}/CHGCAR .\n$1`);
       W.files = r.files; W.meta = r.meta;
       for (const [k, v] of Object.entries(W.edited)) if (k in W.files) W.files[k] = v;
       W.issues = [...notes.map(n => ({ level: 'info', msg: '结构：' + n })), ...r.issues];
@@ -417,7 +421,7 @@ export async function openWizard({ software = 'gaussian', structurePath = null, 
       if (/\.gjf$/i.test(k)) { W.issues = W.issues.filter(i => i.file !== k); extra.push(...validateGaussianInput(W.files[k], { nodeMemGB: mergeProfile(profileOf()).memPerNodeGB }).map(i => ({ ...i, file: k }))); }
     }
     if (['INCAR', 'KPOINTS', 'POSCAR'].some(k => W.edited[k] != null)) {
-      W.issues = W.issues.filter(i => !['INCAR', 'KPOINTS', 'POSCAR'].includes(i.file));
+      W.issues = W.issues.filter(i => i.prep || !['INCAR', 'KPOINTS', 'POSCAR'].includes(i.file));
       extra.push(...validateVaspInputs({ INCAR: W.files.INCAR, KPOINTS: W.files.KPOINTS, POSCAR: W.files.POSCAR }));
     }
     W.issues.push(...extra);
@@ -451,6 +455,9 @@ export async function openWizard({ software = 'gaussian', structurePath = null, 
     if (!list.length && Object.keys(W.files).length) issuesBox.append(h('div', { class: 'issue info' }, h('div', {}, '校验通过，没有发现问题')));
     for (const i of list) {
       const acts = [];
+      // 自旋态：直接点选一个候选；能带：换成原胞
+      if (i.kind === 'spin') acts.push(...i.options.map(o => h('button', { class: 'btn sm', 'data-k': 'spin-opt', onclick: () => { if (W.sw === 'gaussian') W.P.gaussian.multiplicity = o.multiplicity; else W.P.xtb.uhf = o.multiplicity - 1; renderForm(); update(); } }, `多重度 ${o.multiplicity}${o.label ? `（${o.label}）` : ''}`)));
+      if (i.kind === 'primitive') acts.push(h('button', { class: 'btn sm', 'data-k': 'to-primitive', onclick: () => { const r = primitiveCell(W.raw); if (!r) return toast('扩胞倍数请先改回 1×1×1', 'warn'); W.raw = r.structure; W.srcLabel += '（原胞）'; W.ops.supercell = [1, 1, 1]; renderForm(); update(); } }, '换成原胞'));
       // 一键修复：重元素 / 镧系改用 GenECP（轻元素保留原基组，重元素用内置 SDD 赝势）
       if (i.genecp && W.sw === 'gaussian') acts.push(h('button', { class: 'btn sm', 'data-k': 'fix-genecp', onclick: async () => {
         const { genEcpDialog } = await import('./basisdlg.js');
@@ -485,7 +492,7 @@ export async function openWizard({ software = 'gaussian', structurePath = null, 
     const nameErr = W.issues.find(i => /计算名称|文件夹“/.test(i.msg));
     if (nameErr) { toast(nameErr.msg + (nameErr.fix ? '。' + nameErr.fix : ''), 'warn', 7000); W.nameInput?.focus(); return; }
     // 非输入文件类的错误（如结构问题）先确认；输入文件本身的错误在写入前由规则库统一拦截（可一键修复）
-    const errs = W.issues.filter(i => i.level === 'error' && !(i.file && checkable(i.file)));
+    const errs = W.issues.filter(i => i.level === 'error' && (i.prep || !(i.file && checkable(i.file))));
     if (errs.length && !(await confirmDialog('存在错误', `校验发现 ${errs.length} 个错误：\n\n${errs.map(e => '• ' + e.msg).join('\n')}\n\n仍要保存${submit ? '并提交' : ''}吗？`, { ok: '仍然保存', danger: true }))) return;
     // 选择保存位置与文件名（文件夹树、可新建文件夹、可选子文件夹），确认后按新名称重新生成文件
     const { saveCalcDialog } = await import('./savedlg.js');

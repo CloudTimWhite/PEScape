@@ -1,6 +1,6 @@
 // 应用入口：布局、活动栏、菜单命令、状态栏、欢迎页、SSH 交互提示
 import { h, $, $$, icon, basename, debounce, relPath } from './dom.js';
-import { state, api, emit, on, server, reloadSettings, log, bgList } from './state.js';
+import { state, api, emit, on, server, reloadSettings, log, bgList, aiReady } from './state.js';
 import { modal, toast, confirmDialog, contextMenu, dragGutter, paintFlash } from './ui.js';
 import { initMonaco, openFile, openUntitled, activeTab, saveActive, runValidation, renderResult, renderTabs, layoutEditor, getEditor, revealAtom, setPending } from './editor.js';
 import { initViewer, onViewerAction, getCurrent, resize as resizeViewer, setPicked } from './viewer.js';
@@ -179,7 +179,7 @@ function renderStatus() {
   sb.append(h('span', { class: 'grow' }));
   const t = activeTab();
   if (t) { sb.append(I(t.fileKind || ''), I(t.model.getLanguageId())); if (state.cursor) sb.append(I(`行 ${state.cursor.lineNumber}，列 ${state.cursor.column}`)); }
-  sb.append(I(`AI：${state.settings?.llm?.model || '未设置'}`, 'AI 模型', () => openSettings('ai')), I(`PEScape v${state.info?.version || ''}`));
+  sb.append(I(`AI：${state.settings?.llm?.enabled === false ? '已关闭' : aiReady() ? state.settings.llm.model : '未设置密钥'}`, 'AI 模型', () => openSettings('ai')), I(`PEScape v${state.info?.version || ''}`));
   paintFlash();
 }
 
@@ -278,6 +278,12 @@ function structureToolsMenu(btn) {
   ]);
 }
 
+// 导出不含对话、服务器信息和 POTCAR 的项目副本（发给别人、公开数据时用）
+async function shareCopy() {
+  const dest = await api.dialog.openFolder(); if (!dest) return;
+  try { const r = await api.fs.exportCopy(state.root, dest); toast(`已导出 ${r.count} 个文件到 ${r.path}（不含 AI 对话、服务器信息、作业记录和 POTCAR）`, 'ok', 8000); api.app.reveal(r.path); }
+  catch (e) { toast('导出失败：' + e.message, 'error', 8000); }
+}
 // 应用内菜单（Windows / Linux 隐藏了系统菜单栏）
 function appMenu(anchor) {
   const r = anchor.getBoundingClientRect();
@@ -286,6 +292,7 @@ function appMenu(anchor) {
   contextMenu(ev, [
     { head: '文件' },
     { label: '打开项目文件夹…', hint: 'Ctrl+O', action: run('open-project') },
+    state.root ? { label: '导出可分享的副本…', action: shareCopy } : null,
     { label: '新建结构…', hint: 'Ctrl+Shift+N', action: run('new-structure') },
     { label: '新建计算…', hint: 'Ctrl+N', action: run('new-calc') },
     { label: '保存', hint: 'Ctrl+S', action: run('save') },

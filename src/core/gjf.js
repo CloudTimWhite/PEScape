@@ -74,7 +74,13 @@ export function normalizeRoute(route) {
     if (!map.has(k)) { map.set(k, { name: t.split(/[=(]/)[0], opts: optsOf(t) }); order.push(k); continue; }
     const e = map.get(k), add = optsOf(t);
     if (SINGLE_VALUE.has(k) && add.length && e.opts.length && add.join(',').toLowerCase() !== e.opts.join(',').toLowerCase()) { conflicts.push(`${e.name} 写了两次且取值不同：${e.opts.join(',')} 与 ${add.join(',')}（保留后者）`); e.opts = add; continue; }
-    for (const o of add) if (!e.opts.some(x => x.toLowerCase() === o.toLowerCase())) e.opts.push(o);
+    // 同一选项写了两次且取值不同（NStates=10 与 NStates=30）：保留后写的
+    const optKey = (x) => x.split('=')[0].toLowerCase();
+    for (const o of add) {
+      if (e.opts.some(x => x.toLowerCase() === o.toLowerCase())) continue;
+      const i = o.includes('=') ? e.opts.findIndex(x => x.includes('=') && optKey(x) === optKey(o)) : -1;
+      if (i >= 0) { conflicts.push(`${e.name} 的 ${o.split('=')[0]} 写了两次：${e.opts[i]} 与 ${o}（保留后者）`); e.opts[i] = o; } else e.opts.push(o);
+    }
     merged.push(e.name);
   }
   const line = [prefix, ...order.map(k => (k === '@mb' ? mb : fmtKw(map.get(k))))].join(' ');

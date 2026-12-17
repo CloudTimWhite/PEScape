@@ -34,6 +34,11 @@ export const VASP_RECOMMENDED_POTCAR = {
   U: 'U', Np: 'Np', Pu: 'Pu', Am: 'Am', Cm: 'Cm',
 };
 
+// 可选的赝势推荐表（只列与上表不同的元素）。中途换赝势会让总能量不能比较，所以只提供选择、不自动切换
+export const POTCAR_SETS = {
+  2026: { Be: 'Be_sv', Mg: 'Mg_pv', Fe: 'Fe_pv', Co: 'Co_pv', Ni: 'Ni_pv', Cu: 'Cu_pv', Re: 'Re_pv', Os: 'Os_pv', Eu: 'Eu_3', Yb: 'Yb_3', At: 'At' },   // vasp.at/wiki/Choosing_pseudopotentials，2026-10
+};
+
 const MAGMOM_INIT = { Sc: 1, Ti: 2, V: 3, Cr: 4, Mn: 5, Fe: 4, Co: 3, Ni: 2, Cu: 1, Zn: 0 };
 
 export function Z(sym) {
@@ -58,6 +63,7 @@ export const mass = (sym) => MASS[Z(sym)] || 0;
 export const rcov = (sym) => RCOV[Z(sym)] || 1.6;
 export const isTransitionMetal = (sym) => { const z = Z(sym); return (z >= 21 && z <= 30) || (z >= 39 && z <= 48) || (z >= 72 && z <= 80); };
 export const isLanthanide = (sym) => { const z = Z(sym); return z >= 57 && z <= 71; };
+export const isActinide = (sym) => { const z = Z(sym); return z >= 89 && z <= 103; };
 export const isMetal = (sym) => {
   const z = Z(sym);
   const nonMetals = [1, 2, 5, 6, 7, 8, 9, 10, 14, 15, 16, 17, 18, 33, 34, 35, 36, 52, 53, 54, 85, 86];

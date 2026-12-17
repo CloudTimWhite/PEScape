@@ -12,7 +12,7 @@
 [![平台](https://img.shields.io/badge/平台-Windows%2010%2F11%20x64-141B24)](../../releases)
 [![Built with Claude](https://img.shields.io/badge/开发-由%20Claude%20协助编写-25877B)](AI_DEVELOPMENT.md)
 
-[**⬇️ 下载 v0.0.1**](../../releases/latest) · [使用手册](docs/USER-GUIDE.md) · [更新记录](CHANGELOG.md) · [提问题 / 报 Bug](../../issues) · [English](README.en.md)
+[**⬇️ 下载最新版**](../../releases/latest) · [使用手册](docs/USER-GUIDE.md) · [更新记录](CHANGELOG.md) · [提问题 / 报 Bug](../../issues) · [English](README.en.md)
 
 </div>
 
@@ -65,7 +65,7 @@ https://github.com/user-attachments/assets/91f9a3d6-5078-4684-822c-e92c7e296a41
 </tr>
 <tr>
 <td><img src="docs/images/03-ai-diff.png" alt="AI 修改与红绿对比"><br><b>AI 修改输入</b>：每一处改动先给你过目</td>
-<td><img src="docs/images/04-rules.png" alt="规则检查"><br><b>46 条规则检查</b>：错误拦在提交前，一键修复</td>
+<td><img src="docs/images/04-rules.png" alt="规则检查"><br><b>49 条规则检查</b>：错误拦在提交前，一键修复</td>
 </tr>
 <tr>
 <td><img src="docs/images/05-cluster.png" alt="接入超算"><br><b>接入你自己的超算</b>：站点管理、自动探测环境</td>
@@ -104,9 +104,10 @@ https://github.com/user-attachments/assets/91f9a3d6-5078-4684-822c-e92c7e296a41
 - AI 生成的输入文件首行带 `[AI-generated]` 标记，操作记录可追溯。
 
 ### ✅ 输入检查（不需要 AI）
-- **46 条 Gaussian 规则**实时检查：关键词重复、方法名写成 `B3LYP-D3`、M06 配 D3(BJ)、溶剂名拼错、基组不覆盖某些元素、GenECP 漏写赝势、多重度与电子数不匹配、`%mem` 没写单位……能自动改的有 **一键修复**。
+- **49 条 Gaussian 规则**实时检查：关键词重复、方法名写成 `B3LYP-D3`、M06 配 D3(BJ)、溶剂名拼错、基组不覆盖某些元素、GenECP 漏写赝势、多重度与电子数不匹配、`%mem` 没写单位……能自动改的有 **一键修复**。
 - **保存、AI 写入、提交之前都会强制再检查一次**；几何问题（原子几乎重叠等）用红色波浪线标出并在 3D 里定位。
 - 提交前还会检查：文件里的中文、调度指令与集群不一致、危险命令（`rm -rf ~`、`sudo`、传输 POTCAR 等直接阻止）、核数内存超过申请值。
+- **VASP 参数自动匹配体系**：区分金属、化合物、表面和分子来设置展宽与 k 点；自由基自动开自旋；POTCAR 与 POSCAR 逐个元素核对；色散只加给有参数的泛函。
 
 ### 🖥️ 你自己的超算
 - **WinSCP 式站点管理**：可从 WinSCP、PuTTY、OpenSSH config 导入（不导入密码），支持跳板机、密钥、动态口令。
@@ -134,7 +135,7 @@ https://github.com/user-attachments/assets/91f9a3d6-5078-4684-822c-e92c7e296a41
 
 ## ⬇️ 下载与安装
 
-1. 打开 [Releases 页面](../../releases/latest)，下载 **`PEScape-版本号-portable.exe`**（例如 `PEScape-0.0.2-portable.exe`，约 107 MB）。
+1. 打开 [Releases 页面](../../releases/latest)，下载 **`PEScape-版本号-portable.exe`**（例如 `PEScape-0.0.4-portable.exe`，约 107 MB）。
 2. 双击运行即可（便携版，不需要安装；每次启动先用几秒解压）。
 3. 第一次运行时 Windows 可能提示“Windows 已保护你的电脑”（因为这个开源小项目还没有购买代码签名证书）：点 **更多信息 → 仍要运行**。
 4. 设置保存在 `%APPDATA%\PEScape`。
@@ -158,7 +159,7 @@ https://github.com/user-attachments/assets/91f9a3d6-5078-4684-822c-e92c7e296a41
 | 文档 | 内容 |
 |---|---|
 | [docs/USER-GUIDE.md](docs/USER-GUIDE.md) | 使用手册：每个功能怎么用、快捷键、常见问题 |
-| [docs/RULES.md](docs/RULES.md) | 46 条输入检查规则的编号与说明 |
+| [docs/RULES.md](docs/RULES.md) | 49 条输入检查规则的编号与说明 |
 | [docs/BUILD-WINDOWS.md](docs/BUILD-WINDOWS.md) | 从源码打包 exe（零基础版） |
 | [docs/DEVELOPER.md](docs/DEVELOPER.md) | 代码结构、测试、开发约定 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本更新记录 |

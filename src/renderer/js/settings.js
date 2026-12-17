@@ -3,7 +3,8 @@ import { h, $, icon, esc } from './dom.js';
 import { state, api, emit, reloadSettings, log } from './state.js';
 import { modal, toast, confirmDialog, select, contextMenu, combo } from './ui.js';
 import { DEFAULT_PROFILE } from '../../core/scheduler.js';
-import { VASP_RECOMMENDED_POTCAR } from '../../core/elements.js';
+import { checkLLMUrl, llmKeyName } from '../../core/net.js';
+import { VASP_RECOMMENDED_POTCAR, POTCAR_SETS } from '../../core/elements.js';
 import { mergeProfile } from './calc.js';
 import { detectCluster, quickInfo } from './cluster.js';
 import { logoSVG } from './logo.js';
@@ -210,17 +211,22 @@ export async function openSettings(section = 'servers') {
   function renderAI() {
     const L = S.llm; const prov = state.info?.providers || {};
     const pv = prov[L.provider] || {};
-    const keyIn = secretIn('llm:apiKey', pv.noKey ? '本机服务通常不需要密钥' : 'sk-…');
+    // 密钥按接口域名分开存：换服务商后显示的是新服务商自己的密钥状态
+    const keyName = llmKeyName(L.baseUrl), url = checkLLMUrl(L.baseUrl);
+    const keyIn = secretIn(keyName, pv.noKey ? '本机服务通常不需要密钥' : '粘贴这个服务商的密钥（sk-…）');
     // 模型名：可选可输（“获取模型列表”后点 ▾ 看全部）
     let models = [...new Set([pv.model, pv.strongModel, L.model, L.strongModel].filter(Boolean))];
     const fillModels = (list) => { models = list; };
     const MC = (key) => combo({ value: L[key] || '', options: () => models, onInput: (v) => { L[key] = v; }, onChange: (v) => { L[key] = v; } });
     const out = h('pre', { class: 'summary hidden', style: { marginTop: '10px' } });
-    const typedKey = () => pendingSecrets['llm:apiKey'] || null;
+    const typedKey = () => pendingSecrets[llmKeyName(L.baseUrl)] || null;
+    const addr = F(L, 'baseUrl', { class: 'mono' });
+    addr.addEventListener('change', () => render());            // 域名变了：密钥栏换成新域名的
     const f = h('div', { class: 'form' },
+      ...row('AI 功能', (() => { L.enabled = String(L.enabled !== false && L.enabled !== 'false'); return SEL(L, 'enabled', [['true', '开启'], ['false', '关闭（不向任何 AI 服务商发送内容）']]); })(), '关闭后建模、生成输入、检查、提交、巡检和结果分析都照常可用'),
       ...row('服务商', SEL(L, 'provider', Object.entries(prov).map(([k, v]) => [k, v.label]), () => { const p = prov[L.provider]; if (p) { L.baseUrl = p.baseUrl; L.model = p.model; L.strongModel = p.strongModel; } render(); })),
-      ...row('接口地址', F(L, 'baseUrl', { class: 'mono' }), 'OpenAI 兼容接口地址（会自动补 /chat/completions）'),
-      ...row('API 密钥', keyIn, pv.keyUrl ? h('span', {}, '只保存在本机并加密。还没有？', h('a', { href: '#', onclick: (e) => { e.preventDefault(); api.app.openExternal(pv.keyUrl); } }, '去服务商控制台创建')) : '只保存在本机并加密'),
+      ...row('接口地址', addr, url.ok || !L.baseUrl ? (url.plain ? '内网 http 地址：密钥和对话在内网里明文传输，只在可信网络使用' : 'OpenAI 兼容接口地址（会自动补 /chat/completions）') : url.reason),
+      ...row('API 密钥', keyIn, pv.keyUrl ? h('span', {}, '只保存在本机并加密，只发给这个服务商。还没有？', h('a', { href: '#', onclick: (e) => { e.preventDefault(); api.app.openExternal(pv.keyUrl); } }, '去服务商控制台创建')) : '只保存在本机并加密'),
       ...row('快速模型', h('div', { class: 'inline' }, MC('model'), h('button', { class: 'btn sm', onclick: async (e) => {
         const b = e.currentTarget; b.disabled = true; b.textContent = '获取中…';
         try { const list = await api.llm.models({ baseUrl: L.baseUrl, apiKey: typedKey() }); fillModels(list); out.classList.remove('hidden'); out.textContent = `✓ 共 ${list.length} 个模型，点模型框右侧 ▾ 可从列表选择：\n` + list.slice(0, 60).join('\n'); }
@@ -242,17 +248,20 @@ export async function openSettings(section = 'servers') {
         finally { b.disabled = false; }
       } }, '测试并保存')), out,
       h('div', { class: 'issue info', style: { marginTop: '14px' } }, h('div', {}, h('div', {}, '会发送给 AI 服务商的内容'),
-        h('div', { class: 'fix' }, '你的提问、当前打开文件的片段、AI 主动读取的文件片段与工具结果摘要。POTCAR、密码、密钥永远不会发送。处理未公开数据时，建议用本机 Ollama 或私有化部署。'))));
+        h('div', { class: 'fix' }, '你的提问、对话框上方列出的当前文件片段（点 × 可以不附带）、AI 主动读取的文件片段与工具结果摘要。AI 只能读项目文件夹和本项目的作业目录，读超算上其他位置会先问你；POTCAR、密码、私钥永远不会发送。处理未公开数据时，建议用本机 Ollama、私有化部署，或关闭 AI 功能。'))));
   }
   // ---------- POTCAR ----------
   function renderPotcar() {
-    const map = { ...VASP_RECOMMENDED_POTCAR, ...(S.potcarMap || {}) };
+    const map = { ...VASP_RECOMMENDED_POTCAR, ...(POTCAR_SETS[S.potcarSet] || {}), ...(S.potcarMap || {}) };
+    const diff = Object.entries(POTCAR_SETS[2026]).map(([e, n]) => `${VASP_RECOMMENDED_POTCAR[e]}→${n}`).join('、');
+    const set = SEL(S, 'potcarSet', [['', '内置表（v0.0.1 起一直使用）'], ['2026', 'VASP 2026 年 10 月的推荐']], render); set.setAttribute('data-k', 'potcar-set');
     const ta = h('textarea', { rows: 18, class: 'mono', style: { width: '100%' } }, Object.entries(S.potcarMap || {}).map(([k, v]) => `${k} = ${v}`).join('\n'));
     ta.oninput = () => { const o = {}; for (const l of ta.value.split('\n')) { const mm = l.match(/^\s*([A-Z][a-z]?)\s*[=:]\s*(\S+)/); if (mm) o[mm[1]] = mm[2]; } S.potcarMap = o; };
     pane.append(h('h3', { style: { marginTop: 0 } }, 'VASP POTCAR 选择'),
-      h('p', { class: 'muted' }, '本软件不包含、不读取、不传输任何 POTCAR 文件。提交时只会在超算上执行 cat 命令，用你自己合法持有的 POTCAR 库拼接，并只读取 ENMAX 数值用于检查 ENCUT。'),
+      h('p', { class: 'muted' }, '本软件不包含、不读取、不传输任何 POTCAR 文件。提交时只会在超算上执行 cat 命令，用你自己合法持有的 POTCAR 库拼接，并只读取元素名、ENMAX 和价电子数。'),
+      h('div', { class: 'form' }, ...row('推荐表', set, `两张表有 ${Object.keys(POTCAR_SETS[2026]).length} 个元素不同：${diff}。换赝势后总能量不能和以前的比较，进行中的课题请不要中途更换`)),
       h('p', { class: 'muted' }, '下面可以覆盖默认的元素→POTCAR 目录名（每行一个，例如 “Fe = Fe”、“Ti = Ti_sv”）：'), ta,
-      h('details', { style: { marginTop: '12px' } }, h('summary', {}, '查看默认对应表（VASP 官方推荐）'), h('pre', { class: 'summary' }, Object.entries(map).map(([k, v]) => `${k.padEnd(3)} → ${v}`).join('\n'))));
+      h('details', { style: { marginTop: '12px' } }, h('summary', {}, '查看当前生效的对应表'), h('pre', { class: 'summary' }, Object.entries(map).map(([k, v]) => `${k.padEnd(3)} → ${v}`).join('\n'))));
   }
   function renderUI() {
     S.ui = S.ui || {};
@@ -270,7 +279,7 @@ export async function openSettings(section = 'servers') {
   }
   // ---------- 运行中巡检 ----------
   function renderPatrol() {
-    S.patrol = { enabled: true, interval: 10, ai: 'changes', notify: true, ...(S.patrol || {}) };
+    S.patrol = { enabled: true, interval: 10, ai: 'off', notify: true, ...(S.patrol || {}) };
     const P = S.patrol;
     const en = select([['true', '开启'], ['false', '关闭（全部暂停）']], String(P.enabled !== false)); en.onchange = () => { P.enabled = en.value === 'true'; };
     const iv = h('input', { type: 'number', min: 2, max: 720, step: 1, value: P.interval ?? 10, 'data-k': 'patrol-interval', style: { width: '90px' } });
@@ -278,7 +287,7 @@ export async function openSettings(section = 'servers') {
     const f = h('div', { class: 'form' },
       ...row('运行中巡检', en, '作业处于“运行中”时，按下面的间隔读取输出文件（只读：grep / tail，不修改文件、不读取 POTCAR），在作业面板显示“到哪一步 + 提醒”'),
       ...row('巡检间隔', h('div', { class: 'inline' }, iv, h('span', { class: 'muted' }, '分钟（2–720）')), '每个作业单独计时；也可以在作业面板里点“立即巡检”'),
-      ...row('AI 解读', SEL(P, 'ai', [['changes', '阶段变化或出现新提醒时'], ['always', '每次巡检'], ['off', '关闭（只用规则判断）']]), 'AI 只看巡检摘要和日志末尾 25 行，用三行话说明：进度 / 提醒 / 建议；会消耗少量 AI 用量'),
+      ...row('AI 解读', SEL(P, 'ai', [['off', '关闭（只用规则判断，不外发）'], ['changes', '阶段变化或出现新提醒时'], ['always', '每次巡检']]), '开启后，每次解读会把作业名、巡检摘要和日志末尾 25 行发给你配置的 AI 服务商，用三行话说明：进度 / 提醒 / 建议'),
       ...row('通知', SEL(P, 'notify', [['true', '出现新的注意或错误时弹出提醒'], ['false', '不弹出（只在作业面板里显示）']])),
       ...row('不会自动操作', h('div', { class: 'muted' }, '巡检只报告，不会自动取消、修改或重新提交作业；这些操作需要你在作业面板里点按钮，并再次确认')));
     pane.append(h('h3', { style: { marginTop: 0 } }, '作业巡检'), f);
@@ -338,7 +347,8 @@ export async function openSettings(section = 'servers') {
   async function saveAll(close) {
     for (const s of S.servers) { if (s.port === '') s.port = 22; s.profile = mergeProfile(s.profile); }
     await api.settings.replace('servers', S.servers);
-    await api.settings.set({ llm: S.llm, ui: { ...S.ui, autoValidate: S.ui?.autoValidate === 'false' || S.ui?.autoValidate === false ? false : true, splash: S.ui?.splash === 'false' || S.ui?.splash === false ? false : true } });
+    S.llm.enabled = S.llm.enabled !== false && S.llm.enabled !== 'false';
+    await api.settings.set({ llm: S.llm, potcarSet: S.potcarSet || '', ui: { ...S.ui, autoValidate: S.ui?.autoValidate === 'false' || S.ui?.autoValidate === false ? false : true, splash: S.ui?.splash === 'false' || S.ui?.splash === false ? false : true } });
     if (S.patrol) await api.settings.set({ patrol: { ...S.patrol, interval: Math.max(2, Math.min(720, +S.patrol.interval || 10)), notify: S.patrol.notify !== false && S.patrol.notify !== 'false' } });
     if (S.local) await api.settings.set({ local: { ...S.local, multiwfn: { ...(S.local.multiwfn || {}), threads: Math.max(0, Math.round(+S.local.multiwfn?.threads || 0)) } } });
     await api.settings.replace('potcarMap', S.potcarMap || {});

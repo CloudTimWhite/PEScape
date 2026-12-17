@@ -6,7 +6,8 @@ import { Z } from '../elements.js';
 import { gjfLayout, parseRoute, normalizeRoute, editRouteKw, setRouteModel, splitSteps } from '../gjf.js';
 import { uncoveredElements, isGenBasis, buildGenEcp, isLanthanide } from '../basis.js';
 import { runRules } from './engine.js';
-import { GAUSSIAN_SOLVENT_NAMES } from '../catalog.js';
+import { GAUSSIAN_SOLVENT_NAMES, dispersionFor, dispersionNote, methodInfo } from '../catalog.js';
+import { guessSpin } from '../spin.js';
 
 // ---------- 上下文：一次解析，所有规则共用 ----------
 export function gaussianContext(text, opts = {}) {
@@ -55,7 +56,6 @@ export function gjf({ link0 = '%nprocshared=8\n%mem=8GB', route = '#p B3LYP/def2
 const memGB = (v) => { const m = String(v || '').match(/=\s*([\d.]+)\s*(gb|mb|gw|mw|kb|kw)?\s*$/i); if (!m) return null; const n = +m[1]; const u = (m[2] || 'w').toLowerCase(); return { n, u, gb: { gb: n, mb: n / 1024, kb: n / 1048576, gw: n * 8, mw: n * 8 / 1024, kw: n * 8 / 1048576, w: n * 8 / 1073741824 }[u] }; };
 // 方法自带色散（不能再加 EmpiricalDispersion）
 const DISP_BUILTIN = /^(u|r|ro)?(wb97xd|b97d3?|b2plypd3?|mpw2plypd|apfd|dsdpbep86|pw6b95d3)$/i;
-const NO_BJ = /^(u|r|ro)?(m0[56]|m062x|m06hf|m06l|m11|mn1[25]|sogga11)/i;
 const SEMI = /\b(pm6|pm7|pm3|am1|mndo|xtb|uff|dreiding|amber|external|oniom|zindo|huckel|cndo|indo)\b/i;
 // Gaussian SCRF 支持的溶剂名（gaussian.com/scrf 的溶剂表，含常用别名），比较时忽略大小写
 const SOLVENTS = GAUSSIAN_SOLVENT_NAMES;
@@ -124,7 +124,7 @@ export const GAUSSIAN_RULES = [
     check: (c) => {
       const [q, m] = c.cm;
       if ((c.ne % 2 === 0) === (m % 2 === 1)) return null;
-      const fixM = c.ne % 2 === 0 ? 1 : 2;
+      const fixM = guessSpin(c.s, q).multiplicity;
       return { msg: `电子数 ${c.ne} 与多重度 ${m} 不匹配（偶数电子应为奇数多重度，奇数电子应为偶数多重度）`, fix: `改为 ${q} ${fixM}`, line: c.ln(c.lay.cm), edit: { line: c.ln(c.lay.cm), count: 1, text: `${q} ${fixM}`, label: `电荷多重度改为 ${q} ${fixM}` } };
     },
     examples: { bad: [gjf({ cm: '0 2' }), gjf({ atoms: OH, cm: '0 1' })], good: [gjf(), gjf({ atoms: OH, cm: '0 2' }), gjf({ atoms: OH, cm: '-1 1' })] } },
@@ -160,10 +160,16 @@ export const GAUSSIAN_RULES = [
   { id: 'G-DISP-DOUBLE', level: 'warning', title: '方法已含色散，又加了 EmpiricalDispersion', when: (c) => !!c.model && c.R.has('empiricaldispersion'),
     check: (c) => DISP_BUILTIN.test(c.method) && { msg: `${c.method} 已含色散校正，再加 EmpiricalDispersion 会重复计入`, line: c.routeLine, edit: fmtEdit(c, editRouteKw(c.routeText, 'empiricaldispersion', () => null), '删除 EmpiricalDispersion') },
     examples: { bad: [gjf({ route: '#p wB97XD/def2SVP Opt EmpiricalDispersion=GD3BJ' })], good: [gjf({ route: '#p B3LYP/def2SVP Opt EmpiricalDispersion=GD3BJ' }), gjf({ route: '#p wB97XD/def2SVP Opt' })] } },
-  { id: 'G-NO-BJ', level: 'warning', title: 'M06 系列没有 D3(BJ) 参数', when: (c) => !!c.model && c.R.has('empiricaldispersion'),
-    check: (c) => NO_BJ.test(c.method) && /gd3bj/i.test(c.R.get('empiricaldispersion').opts.join(',')) && { msg: `Gaussian 没有 ${c.method} 的 D3(BJ) 参数，作业通常会立即报错；Minnesota 泛函用零阻尼 D3（GD3）`, line: c.routeLine,
-      edit: fmtEdit(c, editRouteKw(c.routeText, 'empiricaldispersion', () => ['GD3']), '改为 EmpiricalDispersion=GD3') },
-    examples: { bad: [gjf({ route: '#p M062X/def2SVP Opt EmpiricalDispersion=GD3BJ' })], good: [gjf({ route: '#p M062X/def2SVP Opt EmpiricalDispersion=GD3' }), gjf({ route: '#p B3LYP/def2SVP Opt EmpiricalDispersion=GD3BJ' })] } },
+  { id: 'G-NO-BJ', level: 'warning', title: '方法没有对应的 D3 参数', when: (c) => !!c.model && c.R.has('empiricaldispersion') && methodInfo(c.method).known && !methodInfo(c.method).builtinDisp,
+    check: (c) => {
+      const want = /gd3bj/i.test(c.R.get('empiricaldispersion').opts.join(',')) ? 'GD3BJ' : /^gd3$/i.test(c.R.get('empiricaldispersion').opts[0] || '') ? 'GD3' : null;
+      if (!want || dispersionFor(c.method, want) !== 'none') return null;
+      const zero = dispersionFor(c.method, 'GD3') === 'GD3';
+      return { msg: `${c.method} 不能加 EmpiricalDispersion=${want}：${dispersionNote(c.method, want)}，作业会报错或结果没有依据`, fix: zero ? '改用零阻尼 D3（GD3）' : '删掉色散校正，或换用自带色散 / 有参数的泛函（如 wB97XD、B3LYP）', line: c.routeLine,
+        edit: fmtEdit(c, editRouteKw(c.routeText, 'empiricaldispersion', () => (zero ? ['GD3'] : null)), zero ? '改为 EmpiricalDispersion=GD3' : '删除 EmpiricalDispersion') };
+    },
+    examples: { bad: [gjf({ route: '#p M062X/def2SVP Opt EmpiricalDispersion=GD3BJ' }), gjf({ route: '#p MN15/def2SVP Opt EmpiricalDispersion=GD3BJ' }), gjf({ route: '#p TPSSh/def2SVP Opt EmpiricalDispersion=GD3BJ' }), gjf({ route: '#p M11/def2SVP Opt EmpiricalDispersion=GD3' })],
+      good: [gjf({ route: '#p M062X/def2SVP Opt EmpiricalDispersion=GD3' }), gjf({ route: '#p B3LYP/def2SVP Opt EmpiricalDispersion=GD3BJ' }), gjf({ route: '#p UB3LYP/def2SVP Opt EmpiricalDispersion=GD3BJ' }), gjf({ route: '#p APF/def2SVP Opt EmpiricalDispersion=PFD' })] } },
   { id: 'G-SP-OPT', level: 'warning', title: 'SP 与 Opt 同时出现', when: (c) => !c.parseError,
     check: (c) => c.R.has('sp') && c.R.has('opt') && { msg: '路由行同时写了 SP（单点）和 Opt（优化），两者互相矛盾', fix: '优化就删掉 SP；只算单点就删掉 Opt', line: c.routeLine, edit: fmtEdit(c, editRouteKw(c.routeText, 'sp', () => null), '删除 SP（保留优化）') },
     examples: { bad: [gjf({ route: '#p B3LYP/def2SVP SP Opt' })], good: [gjf({ route: '#p B3LYP/def2SVP SP' }), gjf()] } },
@@ -265,6 +271,15 @@ export const GAUSSIAN_RULES = [
   { id: 'G-TD-ROOT', level: 'info', title: '激发态优化默认第 1 激发态', when: (c) => !c.parseError,
     check: (c) => /\btd\b|td\s*=/i.test(c.rl) && /\bopt\b/i.test(c.rl) && !/root/i.test(c.rl) && { msg: '激发态优化默认优化第 1 激发态；如需其他态请加 Root=n' },
     examples: { bad: [gjf({ route: '#p B3LYP/def2SVP Opt TD=(NStates=10)' })], good: [gjf({ route: '#p B3LYP/def2SVP Opt TD=(NStates=10,Root=1)' })] } },
+  { id: 'G-ANION-DIFFUSE', level: 'info', title: '阴离子没有用弥散函数', when: (c) => !!c.model && c.cmOk && c.cm[0] < 0 && c.s.atoms.length > 0 && !isGenBasis(c.basis) && !methodInfo(c.method).noBasis,
+    check: (c) => !/\+|aug-|jul-|jun-|may-|svpd|zvpd|zvppd/i.test(c.basis) && { msg: `阴离子（电荷 ${c.cm[0]}）的外层电子分布弥散，${c.basis} 没有弥散函数，能量（尤其电子亲和能、反应能）误差较大`, fix: '单点能改用带弥散的基组，如 6-311+G(d,p)、aug-cc-pVTZ', line: c.routeLine },
+    examples: { bad: [gjf({ atoms: OH, cm: '-1 1', route: '#p B3LYP/def2SVP Opt' })], good: [gjf({ atoms: OH, cm: '-1 1', route: '#p B3LYP/6-31+G(d,p) Opt' }), gjf()] } },
+  { id: 'G-TD-CT', level: 'info', title: '电荷转移激发不宜用普通杂化泛函', when: (c) => !!c.model && /\btda?\b|\btda?=/i.test(c.rl),
+    check: (c) => /^(u|ro|r)?(b3lyp|pbe1pbe|b3pw91|blyp|pbepbe|bp86|tpsstpss|tpssh)$/i.test(c.method) && { msg: `${c.method} 会明显低估电荷转移激发和里德堡激发的能量`, fix: '激发态有电荷转移特征时换用 CAM-B3LYP 或 wB97XD 对照；局域激发可以忽略这条', line: c.routeLine },
+    examples: { bad: [gjf({ route: '#p B3LYP/def2SVP TD=(NStates=10)' })], good: [gjf({ route: '#p CAM-B3LYP/def2SVP TD=(NStates=10)' }), gjf()] } },
+  { id: 'G-NMR-BASIS', level: 'info', title: 'NMR 用双 ζ 基组偏小', when: (c) => !!c.model && c.R.has('nmr'),
+    check: (c) => /^(def2sv|svp|6-31|3-21|sto|cc-pvdz|lanl2)/i.test(c.basis) && !/^6-311/i.test(c.basis) && { msg: `${c.basis} 算化学位移偏小，误差较大`, fix: '用三 ζ 以上基组，如 def2TZVP、6-311+G(2d,p)、pcSseg-2，并用同一水平计算参考物（TMS）', line: c.routeLine },
+    examples: { bad: [gjf({ route: '#p B3LYP/def2SVP NMR=GIAO' })], good: [gjf({ route: '#p B3LYP/def2TZVP NMR=GIAO' }), gjf({ route: '#p B3LYP/6-311+G(2d,p) NMR=GIAO' })] } },
   { id: 'G-EXTRA-UNUSED', level: 'info', title: '坐标后有附加段，但路由行没有读取它的关键词', when: (c) => !c.parseError && c.sections.length > 0,
     check: (c) => !needsSectionRe.test(c.route) && { msg: '坐标后还有内容，但路由行里没有需要读取附加段的关键词（如 ModRedundant、Gen、Connectivity）：多余的段落可能被误读或忽略', fix: '确认路由行是否漏写了 Opt=ModRedundant / Gen 等关键词，或删除多余内容' },
     examples: { bad: [gjf({ extra: 'B 1 2 S 10 0.05' })], good: [gjf({ route: '#p B3LYP/def2SVP Opt=ModRedundant', extra: 'B 1 2 S 10 0.05' }), gjf({ route: '#p B3LYP/def2SVP Opt Geom=Connectivity', extra: '1 2 1.0 3 1.0\n2\n3' })] } },

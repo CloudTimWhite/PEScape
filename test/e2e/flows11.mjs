@@ -104,7 +104,8 @@ check('远程 POTCAR 完整、元素顺序与 POSCAR 一致', rd1 && fs.existsSy
 check('没有留下临时文件', rd1 && !fs.existsSync(path.join(rd1, 'POTCAR.qf.tmp')));
 check('新路径已保存到集群配置', settings().servers[0].profile.potcarRoot === GOOD, settings().servers[0].profile.potcarRoot);
 const meta1 = JSON.parse(fs.readFileSync(path.join(calc1, 'qf_calc.json'), 'utf8'));
-check('qf_calc.json 里的拼接命令改成新路径', meta1.potcar.command.includes(GOOD) && !meta1.potcar.command.includes(WRONG) && /POTCAR\.qf\.tmp/.test(meta1.potcar.command), meta1.potcar.command);
+// v0.0.4 起 qf_calc.json 只记元素顺序与赝势名，不再存拼接命令：每次提交都按当前 POSCAR 重新生成
+check('qf_calc.json 不再保存拼接命令，只记元素与赝势名', !('command' in meta1.potcar) && meta1.potcar.order.join() === 'O,C,H' && meta1.potcar.names.length === 3, JSON.stringify(meta1.potcar));
 const js1 = fs.readFileSync(path.join(calc1, 'C2H4O4_aimd.sh'), 'utf8');
 check('本地作业脚本改成新路径', js1.includes(GOOD) && !js1.includes(WRONG));
 check('远程作业脚本也已更新', rd1 && fs.readFileSync(path.join(rd1, 'C2H4O4_aimd.sh'), 'utf8').includes(GOOD) && !fs.readFileSync(path.join(rd1, 'C2H4O4_aimd.sh'), 'utf8').includes(WRONG));
@@ -119,7 +120,8 @@ await submit(calc2);
 await win.waitForFunction(() => window.__qf.state.jobs.length > 1, null, { timeout: 30000 }).catch(() => {});
 check('第二个作业直接提交（不再弹窗）', (await qf(() => window.__qf.state.jobs.length)) === 2 && !(await win.locator('.potcar-modal').count()));
 check('缺元素的旧 POTCAR 被重新拼接为完整的', titles(path.join(rd2pre, 'POTCAR')).join(',') === 'O,C,H', titles(path.join(rd2pre, 'POTCAR')).join(','));
-check('提交前已按当前设置改写 qf_calc.json（不用等失败）', JSON.parse(fs.readFileSync(path.join(calc2, 'qf_calc.json'), 'utf8')).potcar.command.includes(GOOD));
+const js2 = fs.readFileSync(path.join(calc2, 'C2H4O4_md2.sh'), 'utf8');
+check('提交前已按当前设置改写作业脚本（不用等失败）', js2.includes(GOOD) && !js2.includes(WRONG));
 
 // ---------- 3. 设置页“查找…” ----------
 await qf(() => window.__qf.openSettings('servers'));

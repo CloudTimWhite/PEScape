@@ -173,7 +173,7 @@ test('需求描述 → 参数（不依赖 AI）', () => {
   r = parseVaspIntent('Fe2O3 体相变胞优化，PBE+U，Fe U=5.3，自旋极化');
   assert.equal(r.params.task, 'relax'); assert.equal(r.params.ldauText, 'Fe:5.3'); assert.equal(r.params.ispin, 2);
   r = parseVaspIntent('水的 AIMD，500 K，跑 10 ps');
-  assert.equal(r.params.task, 'aimd'); assert.equal(r.params.aimdT, 500); assert.equal(r.params.aimdSteps, 20000);
+  assert.equal(r.params.task, 'aimd'); assert.equal(r.params.aimdT, 500); assert.equal(r.params.aimdPs, 10);   // 步数在生成输入时按最终步长换算（含 H 时 10 ps = 20000 步）
   r = parseXtbIntent('CREST 构象搜索，GFN2，甲醇溶剂，能量窗口 4');
   assert.deepEqual(r.params, { mode: 'crest', gfn: 2, solvent: 'methanol', ewin: 4 });
   assert.equal(guessSoftware('Pt(111) 表面吸附 CO'), 'vasp');

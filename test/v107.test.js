@@ -249,7 +249,7 @@ test('VASP 泛函：每一种都写出完整的一组标签、能从 INCAR 认�
     const tags = parseINCAR(r.text).tags;
     assert.equal(vaspFunctionalOf(tags), k, `${k} 能从 INCAR 认回来`);
     for (const [tk, tv] of Object.entries(f.tags)) if (tv == null) assert.ok(!(tk in tags), `${k} 不写 ${tk}`); else assert.ok(tk in tags, `${k} 写 ${tk}`);
-    assert.equal('IVDW' in tags, !f.vdw, `${k} 的 IVDW`);
+    assert.equal('IVDW' in tags, !!f.d3 && !f.vdw, `${k} 的 IVDW（只加给 VASP 有 D3 参数的泛函）`);
     const bad = validateVaspInputs({ INCAR: r.text }).filter(i => i.level === 'error');
     assert.deepEqual(bad.map(i => i.msg), [], k);
   }

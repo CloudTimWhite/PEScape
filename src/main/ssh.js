@@ -4,10 +4,13 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { shQuote, safeLocalName } from '../core/shell.js';
 
 const BLOCKED = /(^|\/)POTCAR(\.[^/]*)?$/i; // 受许可保护，不读取内容
 
-export function shQuote(s) { return `'${String(s).replace(/'/g, `'\\''`)}'`; }
+// 键盘交互里哪些提示可以自动填登录密码：只有普通的密码提示。动态口令 / 验证码 / Duo 等一律问用户
+const OTP = /one[-\s]?time|\botp\b|passcode|token|verif|authenticator|duo|second|2fa|mfa|动态|验证码|口令码|短信/i;
+export const isPasswordPrompt = (p) => /password|密码/i.test(p) && !OTP.test(p);
 
 export class SSHManager extends EventEmitter {
   constructor({ getServer, getSecret, askPrompt, askHostKey, knownHosts, saveKnownHost }) {
@@ -50,10 +53,12 @@ export class SSHManager extends EventEmitter {
     } else if (cfg.auth === 'pageant') {
       opts.agent = 'pageant';
     } else if (password) opts.password = password;
+    let autoFilled = false;
     client.on('keyboard-interactive', (name, instructions, lang, prompts, finish) => {
-      // 若提示是 "Password:" 且已保存密码，自动填写；其余（如动态口令）询问用户
-      const auto = prompts.map(p => (/password/i.test(p.prompt) && password ? password : null));
-      if (auto.every(a => a != null)) return finish(auto);
+      // 普通密码提示用已保存的密码自动填写，但一次连接只填一次：服务器再问说明密码不对或要的是别的，交给用户，避免反复失败被锁
+      const auto = prompts.map(p => (!autoFilled && password && isPasswordPrompt(`${instructions || ''} ${p.prompt}`) ? password : null));
+      if (auto.some(a => a != null)) autoFilled = true;
+      if (auto.length && auto.every(a => a != null)) return finish(auto);
       Promise.resolve(this.askPrompt({ server: label, name, instructions, prompts: prompts.map((p, i) => ({ prompt: p.prompt, echo: p.echo, prefilled: auto[i] != null })) }))
         .then(ans => finish(prompts.map((p, i) => auto[i] ?? (ans?.[i] ?? '')))).catch(() => finish([]));
     });
@@ -144,6 +149,11 @@ export class SSHManager extends EventEmitter {
     await Promise.all(entries.filter(e => e.type === 'link').map(e => new Promise(r => c.sftp.stat(path.posix.join(dir, e.name), (er, st) => { if (!er && st.isDirectory()) e.type = 'dir'; r(); }))));
     entries.sort((a, b) => (a.type === 'dir') === (b.type === 'dir') ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1);
     return { path: dir, entries };
+  }
+  // 真实路径（展开 ~、.. 和符号链接）；不存在时返回 null
+  async realpath(id, p) {
+    const c = await this.connect(id);
+    return new Promise((res) => c.sftp.realpath(this.resolve(c, p), (e, r) => res(e ? null : r)));
   }
   async stat(id, p) {
     const c = await this.connect(id);
@@ -259,12 +269,15 @@ export class SSHManager extends EventEmitter {
     const st = await this.stat(id, src);
     if (!st) throw new Error('远程文件不存在：' + src);
     if (st.isDir) {
-      const files = [];
-      const walk = async (d, rel) => {
+      const files = [], seen = new Set();
+      const real = (d) => new Promise(r => c.sftp.realpath(d, (e, p) => r(e ? d : p)));
+      const walk = async (d, rel, depth = 0) => {
+        // 目录里的符号链接可能指回上级：每个真实目录只进一次，并限制深度
+        const key = await real(d); if (seen.has(key) || depth > 30) return; seen.add(key);
         const { entries } = await this.list(id, d);
         for (const e of entries) {
-          const r = rel ? rel + '/' + e.name : e.name;
-          if (e.type === 'dir') await walk(path.posix.join(d, e.name), r);
+          const name = safeLocalName(e.name), r = rel ? rel + '/' + name : name;
+          if (e.type === 'dir') await walk(path.posix.join(d, e.name), r, depth + 1);
           else if (!BLOCKED.test(e.name) && !(skip && skip.test(e.name)) && e.size <= maxFileMB * 1048576) files.push({ remote: path.posix.join(d, e.name), rel: r, size: e.size });
         }
       };
@@ -272,6 +285,7 @@ export class SSHManager extends EventEmitter {
       let i = 0;
       for (const f of files) {
         const target = path.join(local, ...f.rel.split('/'));
+        if (!path.resolve(target).startsWith(path.resolve(local) + path.sep)) throw new Error('文件名不合法，已停止下载：' + f.rel);
         fs.mkdirSync(path.dirname(target), { recursive: true });
         // eslint-disable-next-line no-await-in-loop
         await fastGet(c.sftp, f.remote, target, (t, tot) => onProgress?.({ file: f.rel, transferred: t, total: tot, index: i, count: files.length }));

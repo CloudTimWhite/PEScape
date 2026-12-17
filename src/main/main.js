@@ -1,11 +1,12 @@
 // 化境 PEScape 主进程
-import { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, safeStorage, Menu } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, safeStorage, session, Menu } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Store } from './store.js';
 import { SSHManager } from './ssh.js';
 import * as lfs from './localfs.js';
+import { llmBlocked, llmKeyName } from '../core/net.js';
 import { chat, PROVIDERS, listModels, testConnection, abort as abortLLM } from './llm.js';
 import { importSites } from './sites.js';
 import { checkMultiwfn, runMultiwfn, stopRun, openMultiwfn, runFormchk, checkXtb, runXtb } from './local.js';
@@ -120,14 +121,18 @@ function buildMenu() {
 }
 
 function registerIpc() {
-  const h = (ch, fn) => ipcMain.handle(ch, async (_e, ...args) => {
+  // 只接受本软件界面（qf://app）发来的请求
+  const trusted = (e) => e.sender === win?.webContents && e.senderFrame === e.sender.mainFrame && String(e.senderFrame?.url || '').startsWith('qf://app/');
+  const listen = (ch, fn) => ipcMain.on(ch, (e, ...args) => { if (trusted(e)) fn(...args); });
+  const h = (ch, fn) => ipcMain.handle(ch, async (e, ...args) => {
+    if (!trusted(e)) return { ok: false, error: '请求来源不受信任' };
     try { return { ok: true, data: await fn(...args) }; } catch (err) { return { ok: false, error: err?.message || String(err) }; }
   });
   // 应用
   h('app:info', () => ({ version: app.getVersion(), platform: process.platform, userData: app.getPath('userData'), home: app.getPath('home'), encryption: store.canEncrypt(), providers: PROVIDERS }));
   h('app:openExternal', (url) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); });
   h('app:reveal', (p) => shell.showItemInFolder(p));
-  h('app:openPath', (p) => shell.openPath(p));
+  h('app:openPath', (p) => { if (lfs.EXECUTABLE.test(p)) throw new Error('为安全起见，不从软件里直接运行程序或脚本；需要时请在文件管理器里打开'); return shell.openPath(p); });
   h('app:titlebar', (o) => { try { if (process.platform !== 'darwin') win?.setTitleBarOverlay({ color: o.color, symbolColor: o.symbolColor, height: 42 }); } catch { /* 部分平台不支持 */ } return true; });
   h('app:zoom', (d) => { const wc = win.webContents; wc.setZoomLevel(d === 0 ? 0 : Math.max(-3, Math.min(4, wc.getZoomLevel() + d))); return wc.getZoomLevel(); });
   h('app:devtools', () => { win.webContents.toggleDevTools(); return true; });
@@ -142,6 +147,8 @@ function registerIpc() {
   h('sites:import', (kind, file) => importSites(kind, file));
   h('dialog:saveFile', async (defaultPath) => { const r = await dialog.showSaveDialog(win, { defaultPath }); return r.canceled ? null : r.filePath; });
   // 本地文件
+  h('fs:inside', (root, p) => lfs.inside(root, p));
+  h('fs:exportCopy', (root, dest) => lfs.exportCopy(root, dest));
   h('fs:list', (d) => lfs.list(d));
   h('fs:read', (p, o) => lfs.readText(p, o));
   h('fs:write', (p, t) => lfs.writeText(p, t));
@@ -167,7 +174,7 @@ function registerIpc() {
     return !!watcher;
   });
   // 设置与密钥
-  h('settings:get', () => ({ ...store.get(), secrets: Object.fromEntries(Object.keys(store.secrets).map(k => [k, true])) }));
+  h('settings:get', () => ({ ...store.get(), secrets: Object.fromEntries(store.secretNames().map(k => [k, true])) }));
   h('settings:set', (patch) => store.set(patch));
   h('settings:replace', (k, v) => store.replace(k, v));
   h('settings:setSecret', (k, v) => store.setSecret(k, v));
@@ -184,6 +191,7 @@ function registerIpc() {
   h('ssh:rename', (id, a, b) => ssh.rename(id, a, b));
   h('ssh:remove', (id, p) => ssh.remove(id, p));
   h('ssh:stat', (id, p) => ssh.stat(id, p));
+  h('ssh:realpath', (id, p) => ssh.realpath(id, p));
   h('ssh:exec', (id, cmd, o) => ssh.exec(id, cmd, o));
   // 本机程序（Multiwfn）：只运行设置里选择的 Multiwfn
   const mwfnExe = () => store.get().local?.multiwfn?.exe || '';
@@ -203,21 +211,23 @@ function registerIpc() {
   h('ssh:uploadMany', (id, items, r, tag) => ssh.uploadMany(id, items, r, (p) => win?.webContents.send('transfer:progress', { tag, dir: 'up', ...p })));
   h('ssh:download', (id, r, l, tag, opts) => ssh.download(id, r, l, (p) => win?.webContents.send('transfer:progress', { tag, dir: 'down', ...p }), opts ? { skip: opts.skip ? new RegExp(opts.skip, 'i') : null, maxFileMB: opts.maxFileMB } : undefined));
   h('ssh:shellOpen', (id, c, r) => ssh.openShell(id, c, r));
-  ipcMain.on('ssh:shellWrite', (_e, sid, d) => ssh.writeShell(sid, d));
-  ipcMain.on('ssh:shellResize', (_e, sid, c, r) => ssh.resizeShell(sid, c, r));
+  listen('ssh:shellWrite', (sid, d) => ssh.writeShell(sid, d));
+  listen('ssh:shellResize', (sid, c, r) => ssh.resizeShell(sid, c, r));
   h('ssh:shellClose', (sid) => ssh.closeShell(sid));
-  ipcMain.on('renderer:answer', (_e, { reqId, value }) => { const r = pending.get(reqId); if (r) { pending.delete(reqId); r(value); } });
+  listen('renderer:answer', ({ reqId, value }) => { const r = pending.get(reqId); if (r) { pending.delete(reqId); r(value); } });
   // 大模型
   h('llm:chat', async ({ messages, tools, strong = false, model = null, reqId = null }) => {
     const s = store.get().llm;
-    const apiKey = store.getSecret('llm:apiKey');
+    const blocked = llmBlocked(s, (k) => store.hasSecret(k));
+    if (blocked) throw new Error(blocked);
+    const apiKey = store.getSecret(llmKeyName(s.baseUrl));
     const m = model || (strong ? s.strongModel || s.model : s.model);
     return chat(net.fetch.bind(net), { baseUrl: s.baseUrl, apiKey, model: m, messages, tools, temperature: s.temperature, maxTokens: s.maxTokens, reqId });
   });
   h('llm:abort', (reqId) => abortLLM(reqId));
-  // 测试与模型列表可以用“尚未保存”的参数（设置页、首次向导里先测再存）；未提供密钥时用已保存的
-  h('llm:models', ({ baseUrl, apiKey = null }) => listModels(net.fetch.bind(net), { baseUrl, apiKey: apiKey || store.getSecret('llm:apiKey') }));
-  h('llm:test', ({ baseUrl, model, apiKey = null }) => testConnection(net.fetch.bind(net), { baseUrl, model, apiKey: apiKey || store.getSecret('llm:apiKey') }));
+  // 测试与模型列表可以用“尚未保存”的参数（设置页、首次向导里先测再存）；未提供密钥时用这个服务商自己已保存的
+  h('llm:models', ({ baseUrl, apiKey = null }) => listModels(net.fetch.bind(net), { baseUrl, apiKey: apiKey || store.getSecret(llmKeyName(baseUrl)) }));
+  h('llm:test', ({ baseUrl, model, apiKey = null }) => testConnection(net.fetch.bind(net), { baseUrl, model, apiKey: apiKey || store.getSecret(llmKeyName(baseUrl)) }));
   // PubChem：按名称获取 3D 结构（SDF）；没有 3D 记录时返回 SMILES 由界面生成构象
   h('chem:pubchem', async (name) => {
     const base = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/' + encodeURIComponent(String(name).trim());
@@ -280,9 +290,11 @@ function registerIpc() {
   });
   // 作业记录（存在项目目录 .qforge/jobs.json）
   h('jobs:load', (root) => { try { return JSON.parse(fs.readFileSync(path.join(root, '.qforge', 'jobs.json'), 'utf8')); } catch { return []; } });
-  h('jobs:save', (root, jobs) => { fs.mkdirSync(path.join(root, '.qforge'), { recursive: true }); fs.writeFileSync(path.join(root, '.qforge', 'jobs.json'), JSON.stringify(jobs, null, 2)); return true; });
+  // .qforge 里有服务器名、远程路径和对话：放一个忽略自身的 .gitignore，项目提交到 Git 时不会带上
+  const qforge = (root) => { const d = path.join(root, '.qforge'); fs.mkdirSync(d, { recursive: true }); const g = path.join(d, '.gitignore'); if (!fs.existsSync(g)) fs.writeFileSync(g, '*\n'); return d; };
+  h('jobs:save', (root, jobs) => { qforge(root); fs.writeFileSync(path.join(root, '.qforge', 'jobs.json'), JSON.stringify(jobs, null, 2)); return true; });
   h('provenance:append', (root, rec) => {
-    fs.mkdirSync(path.join(root, '.qforge'), { recursive: true });
+    qforge(root);
     fs.appendFileSync(path.join(root, '.qforge', 'provenance.jsonl'), JSON.stringify({ time: new Date().toISOString(), ...rec }) + '\n');
     return true;
   });
@@ -293,11 +305,16 @@ app.whenReady().then(() => {
   protocol.handle('qf', (req) => {
     const u = new URL(req.url);
     const p = path.normalize(path.join(APP_ROOT, decodeURIComponent(u.pathname)));
-    if (!p.startsWith(APP_ROOT)) return new Response('forbidden', { status: 403 });
+    if (!p.startsWith(APP_ROOT + path.sep)) return new Response('forbidden', { status: 403 });
     return net.fetch(pathToFileURL(p).toString());
   });
   // 启动页（设置 → 界面与安全 可关闭；自动化测试默认不显示）。便携版解压时已显示过静态启动图，跳过入场动画
   if ((!IS_TEST || process.env.QF_TEST_SPLASH) && store.get().ui?.splash !== false) splash = createSplash({ version: app.getVersion(), intro: !process.env.PORTABLE_EXECUTABLE_DIR });
+  // 界面只用到系统通知和写剪贴板（复制），其余权限（摄像头、定位、USB …）一律拒绝
+  const ALLOW = new Set(['notifications', 'clipboard-sanitized-write', 'clipboard-read']);
+  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(ALLOW.has(perm)));
+  session.defaultSession.setPermissionCheckHandler((_wc, perm) => ALLOW.has(perm));
+  lfs.protect(app.getPath('userData'));
   ssh = new SSHManager({
     getServer: (id) => store.get().servers.find(s => s.id === id),
     getSecret: (k) => store.getSecret(k),

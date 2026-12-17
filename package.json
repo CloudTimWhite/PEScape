@@ -1,7 +1,7 @@
 {
   "name": "pescape",
   "productName": "PEScape",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "化境 PEScape：AI 驱动的计算化学桌面工作台（Gaussian / VASP / xTB / CREST / Multiwfn 建模、输入生成、规则检查、提交到自己的超算、结果分析）",
   "main": "src/main/main.js",
   "type": "module",
@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node scripts/copy-vendor.mjs && electron .",
     "test": "node scripts/run-tests.mjs",
-    "e2e": "node test/e2e/full.mjs && node test/e2e/flows2.mjs && node test/e2e/flows3.mjs && node test/e2e/faults.mjs && node test/e2e/flows4.mjs && node test/e2e/flows5.mjs && node test/e2e/flows6.mjs && node test/e2e/flows7.mjs && node test/e2e/flows8.mjs && node test/e2e/flows9.mjs && node test/e2e/flows10.mjs",
+    "e2e": "node test/e2e/full.mjs && node test/e2e/flows2.mjs && node test/e2e/flows3.mjs && node test/e2e/faults.mjs && node test/e2e/flows4.mjs && node test/e2e/flows5.mjs && node test/e2e/flows6.mjs && node test/e2e/flows7.mjs && node test/e2e/flows8.mjs && node test/e2e/flows9.mjs && node test/e2e/flows10.mjs && node test/e2e/flows11.mjs && node test/e2e/flows12.mjs && node test/e2e/flows13.mjs && node test/e2e/flows14.mjs",
     "audit": "node test/e2e/layout-audit.mjs",
     "build": "node scripts/build-all.mjs",
     "dist:win": "node scripts/build-win.mjs",
@@ -63,6 +63,12 @@
       "splashImage": "build/splash.bmp"
     },
     "asar": true,
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true
+    },
     "npmRebuild": false
   },
   "engines": {

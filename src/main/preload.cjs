@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('qf', {
   sites: { import: (kind, file) => call('sites:import', kind, file) },
   dialog: { openFolder: (d) => call('dialog:openFolder', d || null), openFile: (f) => call('dialog:openFile', f), openKey: () => call('dialog:openKey'), saveFile: (p) => call('dialog:saveFile', p) },
   fs: {
+    inside: (root, p) => call('fs:inside', root, p), exportCopy: (root, dest) => call('fs:exportCopy', root, dest),
     list: (d) => call('fs:list', d), read: (p, o) => call('fs:read', p, o), write: (p, t) => call('fs:write', p, t), mkdir: (p) => call('fs:mkdir', p),
     rename: (a, b) => call('fs:rename', a, b), trash: (p) => call('fs:trash', p), exists: (p) => call('fs:exists', p), stat: (p) => call('fs:stat', p),
     copy: (s, d) => call('fs:copy', s, d), siblings: (p, n) => call('fs:siblings', p, n), join: (...p) => call('fs:join', ...p), dirname: (p) => call('fs:dirname', p),
@@ -23,7 +24,7 @@ contextBridge.exposeInMainWorld('qf', {
     connect: (id, once) => call('ssh:connect', id, once), needsPassword: (id) => call('ssh:needsPassword', id), disconnect: (id) => call('ssh:disconnect', id), status: (id) => call('ssh:status', id),
     list: (id, p) => call('ssh:list', id, p), read: (id, p, o) => call('ssh:read', id, p, o), write: (id, p, t) => call('ssh:write', id, p, t),
     mkdir: (id, p) => call('ssh:mkdir', id, p), rename: (id, a, b) => call('ssh:rename', id, a, b), remove: (id, p) => call('ssh:remove', id, p),
-    stat: (id, p) => call('ssh:stat', id, p), exec: (id, c, o) => call('ssh:exec', id, c, o),
+    stat: (id, p) => call('ssh:stat', id, p), realpath: (id, p) => call('ssh:realpath', id, p), exec: (id, c, o) => call('ssh:exec', id, c, o),
     upload: (id, l, r, tag) => call('ssh:upload', id, l, r, tag), uploadMany: (id, items, r, tag) => call('ssh:uploadMany', id, items, r, tag), download: (id, r, l, tag, o) => call('ssh:download', id, r, l, tag, o),
     shellOpen: (id, c, r) => call('ssh:shellOpen', id, c, r), shellWrite: (sid, d) => ipcRenderer.send('ssh:shellWrite', sid, d),
     shellResize: (sid, c, r) => ipcRenderer.send('ssh:shellResize', sid, c, r), shellClose: (sid) => call('ssh:shellClose', sid),

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as ResEdit from 'resedit';
 import * as PE from 'pe-library';
+import { createHash } from 'node:crypto';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -42,4 +43,5 @@ console.log('✓ 已写入图标与版本信息：', exePath);
 
 run('npx electron-builder --win portable --x64 --prepackaged dist/win-unpacked');
 const out = fs.readdirSync(path.join(root, 'dist')).filter(f => f.endsWith('.exe'));
+fs.writeFileSync(path.join(root, 'dist', 'SHA256SUMS.txt'), out.map(f => `${createHash('sha256').update(fs.readFileSync(path.join(root, 'dist', f))).digest('hex')}  ${f}\n`).join(''));
 for (const f of out) console.log('✓', f, (fs.statSync(path.join(root, 'dist', f)).size / 1048576).toFixed(1), 'MB');

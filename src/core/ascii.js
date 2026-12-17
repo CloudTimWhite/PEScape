@@ -73,17 +73,27 @@ export function cleanComments(name, text) {
 // 作业脚本检查：调度指令与当前集群一致、无危险命令、资源前后一致
 const DIRECTIVE = { slurm: /^#SBATCH\b/m, pbs: /^#PBS\b/m, lsf: /^#BSUB\b/m };
 const SUBMIT = { slurm: 'sbatch', pbs: 'qsub', lsf: 'bsub', none: 'bash' };
+// 主目录 / 根目录 / 上级目录 / 全部文件：允许带引号、花括号与末尾斜杠
+const HOME = String.raw`["']?(?:~\w*|\$\{?HOME\}?|\/|\.\.|\*|\.\/?\*)["']?\/?\*?["']?(?=\s|$|;|&|\||\))`;
+// 只能发现常见写法，是提醒而不是防护（界面上也这样写明）；提交前仍要自己看一遍脚本
 const DANGER = [
-  [/\brm\s+(-[a-zA-Z]*\s+)*(-[a-zA-Z]*[rf][a-zA-Z]*\s+)+(\/|~|\$HOME|\$\{HOME\}|\.\.|\*)(\s|$|\/\s|\/\*)/, '删除根目录、主目录或上级目录（rm -rf / ~ .. *）'],
+  [new RegExp(String.raw`\brm\s+(?=[^\n;&|]*-\w*[rRf]|[^\n;&|]*--(?:recursive|force))(?:[^\n;&|]*\s)?` + HOME), '删除根目录、主目录或上级目录（rm -rf / ~ .. *）'],
+  [new RegExp(String.raw`\bfind\s+["']?(?:~|\$\{?HOME\}?|\/)["']?\/?\s[^\n]*(?:-delete|-exec\s+rm)`), '在主目录或根目录里批量删除（find … -delete）'],
   [/\bsudo\b|\bsu\s+-?\s*\w*\s*$/m, '使用 sudo / su 提权'],
-  [/\b(curl|wget)\b[^|\n]*\|\s*(ba|z|k)?sh\b/, '从网络下载脚本并直接执行'],
+  [/\b(curl|wget)\b[^\n]*\|\s*(?:\w+\s+)*?(ba|z|k|da)?sh\b/, '从网络下载脚本并直接执行'],
+  [/\b(?:wget|curl)\b[^\n]*?(?:-O|-o|--output(?:-document)?)[ =]?\s*(\S+)[\s\S]*?\b(?:ba|z|k|da)?sh\s+(?:\.\/)?\1(?=\s|$|;|&)/, '从网络下载脚本并直接执行'],
+  [/\bbase64\s+(?:-d|-D|--decode)\b[^\n]*\|\s*(ba|z|k|da)?sh\b|\beval\s+["']?\$\((?:curl|wget|base64)/, '执行编码隐藏或从网络取得的命令'],
+  [/(?:~|\$\{?HOME\}?|\/home\/\w+)\/\.(?:ssh\/(?!known_hosts)|aws\/|netrc|git-credentials)[^\n]*\|\s*(?:curl|wget|nc|ncat|mail|ssh)\b|\b(?:curl|wget|nc|scp|rsync)\b[^\n]*(?:~|\$\{?HOME\}?)\/\.ssh\//, '把 SSH 私钥或登录凭据发往别处'],
+  [/\bcrontab\s+(?!-l\b)\S|\|\s*crontab\b/, '修改定时任务（crontab）'],
   [/\bmkfs\b|\bdd\s+if=.*of=\/dev\//, '格式化或写入磁盘设备'],
   [/:\(\)\s*\{\s*:\|:&\s*\};:/, 'fork 炸弹'],
-  [/\bchmod\s+-R\s+777\s+(~|\$HOME|\/)/, '把主目录或根目录设为所有人可写'],
+  [/\bchmod\s+-R\s+\S*[2367]{1}\s+["']?(~|\$\{?HOME\}?|\/)["']?(?=\s|\/?$)/m, '把主目录或根目录设为所有人可写'],
   [/(scp|rsync|curl|wget)\b[^\n]*POTCAR/i, '把 POTCAR 传到别处（违反 VASP 许可）'],
   [/\bcat\s+POTCAR\b(?!\s*>)|\b(less|more|head|tail)\s+[^\n]*POTCAR/i, '显示 POTCAR 内容（受许可保护）'],
-  [/>\s*~\/\.(bashrc|bash_profile|ssh\/authorized_keys)/, '改写登录配置或 SSH 授权文件'],
+  [/(?:>\s*|\btee\s+(?:-a\s+)?)["']?(?:~|\$\{?HOME\}?)\/\.(bashrc|bash_profile|profile|ssh\/authorized_keys)/, '改写登录配置或 SSH 授权文件'],
 ];
+// 返回脚本里发现的危险操作说明（不检查注释行）
+export const dangersIn = (script) => { const s = String(script || '').replace(/^\s*#.*$/gm, ''); return DANGER.filter(([re]) => re.test(s)).map(([, what]) => what); };
 export function checkScript(script, { scheduler = 'slurm', coresPerNode = null, memPerNodeGB = null, gjf = null } = {}) {
   const out = [];
   const push = (level, msg, fix = null) => out.push({ level, msg, fix, file: 'job.sh' });
@@ -96,7 +106,7 @@ export function checkScript(script, { scheduler = 'slurm', coresPerNode = null, 
     if (want && !want.test(s)) push('error', `当前集群使用 ${scheduler.toUpperCase()}（${SUBMIT[scheduler]}），但脚本里没有 ${{ slurm: '#SBATCH', pbs: '#PBS', lsf: '#BSUB' }[scheduler]} 指令`, '在“设置 → 超算服务器 → 调度系统”确认后，用向导重新生成脚本，或点“按集群重写资源指令”');
     if (others.length) push('error', `脚本里有 ${others.map(k => ({ slurm: '#SBATCH', pbs: '#PBS', lsf: '#BSUB' }[k])).join('、')} 指令，与当前集群的 ${scheduler.toUpperCase()} 不一致，这些行会被忽略`);
   }
-  for (const [re, what] of DANGER) if (re.test(s)) push('error', `脚本包含危险操作：${what}`, '删除这一行后再提交');
+  for (const what of dangersIn(s)) push('error', `脚本包含危险操作：${what}`, '删除这一行后再提交');
   const nonA = nonAsciiLines(s);
   if (nonA.length) push('warning', `脚本第 ${nonA.map(x => x.line).join('、')} 行含中文或全角字符`, '点“清理注释中的中文”');
   // 资源

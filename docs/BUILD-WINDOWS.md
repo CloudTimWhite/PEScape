@@ -1,6 +1,6 @@
 # 从源码打包化境 PEScape 的 exe
 
-这份说明从一台“什么都没装”的 Windows 电脑开始，一步步把源码变成 `PEScape-0.0.3-portable.exe`。全程大约 15–30 分钟，大部分时间在下载依赖。
+这份说明从一台“什么都没装”的 Windows 电脑开始，一步步把源码变成 `PEScape-0.0.4-portable.exe`。全程大约 15–30 分钟，大部分时间在下载依赖。
 
 如果只想一键完成：装好 Node.js（第 1 步）、**先把 zip 完整解压**（第 2 步），然后双击源码根目录里的 **`build-windows.bat`** 即可。它会：
 1. 检查 package.json 是否完整、Node.js 版本是否 ≥ 20、是否在压缩包里直接运行、路径里有没有中文或空格；
@@ -24,7 +24,7 @@
 
 ## 2. 解压源码
 
-把 `PEScape-0.0.3-source.zip` 解压到一个**不含中文和空格**的路径，例如 `D:\dev\pescape`。
+把 `PEScape-0.0.4-source.zip` 解压到一个**不含中文和空格**的路径，例如 `D:\dev\pescape`。
 （中文路径一般也能打包，但个别工具在中文路径下会出奇怪的错误，用英文路径最省事。）
 
 ## 3. 打开命令行并进入源码目录
@@ -60,9 +60,9 @@ npm run dist:win
 2. 用 electron-builder 生成 `dist\win-unpacked\`（未压缩的程序目录）；
 3. 用纯 JS 工具 resedit 给 `PEScape.exe` 写入图标和版本信息；
 4. 打便携版时带上解压期间显示的启动图 `build/splash.bmp`（解压完成后换成带动画的启动页）；
-5. 生成便携版 **`dist\PEScape-0.0.3-portable.exe`**。
+5. 生成便携版 **`dist\PEScape-0.0.4-portable.exe`**。
 
-完成后会显示类似 `✓ PEScape-0.0.3-portable.exe 107.3 MB`。把这个 exe 复制给别人就能直接运行。
+完成后会显示类似 `✓ PEScape-0.0.4-portable.exe 107.3 MB`。把这个 exe 复制给别人就能直接运行。
 
 > 想要“解压即用、启动更快”的版本：`dist\win-unpacked` 整个文件夹也可以直接用，双击里面的 `PEScape.exe`。
 
@@ -77,7 +77,7 @@ npm run dist:win
 | `npm test` | 单元与集成测试（结构、四种软件输入、SSH、建模、几何编辑、巡检、xTB/CREST 检测、本机 Multiwfn、大模型接口异常等，约 40 秒） |
 | `npm run e2e` | 端到端界面测试：真实启动程序，连模拟超算（Slurm 与 LSF）和模拟大模型，自动点完整流程（约 12 分钟） |
 | `npm run audit` | 界面遮挡审计：4 种窗口尺寸 × 25 个界面，检查重叠、遮挡、截断，并截图（约 12 分钟） |
-| `node test/mock-sshd.js 2222` | 启动一个模拟超算（用户 `zhang`，密码 `secret`），在软件里添加 `127.0.0.3:2222` 就能手动试提交 |
+| `node test/mock-sshd.js 2222` | 启动一个模拟超算（用户 `zhang`，密码 `secret`），在软件里添加 `127.0.0.1:2222` 就能手动试提交 |
 | `npm run dist:win` | 打包 Windows 便携版 exe |
 
 在 Linux 服务器上跑端到端测试需要虚拟显示：`xvfb-run -a npm run e2e`。

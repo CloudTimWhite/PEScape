@@ -1,4 +1,6 @@
 // 全局状态与事件总线
+import { POTCAR_SETS } from '../../core/elements.js';
+import { llmBlocked } from '../../core/net.js';
 export const api = window.qf;
 export const state = {
   info: null,
@@ -27,6 +29,11 @@ export function profileOf(id = state.serverId) {
   const s = server(id);
   return s?.profile || {};
 }
+// AI 现在能不能用；不能用时 aiBlocked() 返回原因
+export const aiBlocked = () => llmBlocked(state.settings?.llm, (k) => !!state.settings?.secrets?.[k]);
+export const aiReady = () => !aiBlocked();
+// 元素 → 赝势名：先取设置里选的推荐表，再用“覆盖”里逐个填的
+export const potcarMap = () => ({ ...(POTCAR_SETS[state.settings?.potcarSet] || {}), ...(state.settings?.potcarMap || {}) });
 export async function reloadSettings() { state.settings = await api.settings.get(); emit('settings', state.settings); return state.settings; }
 export function log(msg, kind = 'info') {
   const el = document.getElementById('log-view');

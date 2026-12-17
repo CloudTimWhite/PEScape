@@ -20,8 +20,12 @@ function charge(t) {
   const cn = { 一: 1, 二: 2, 两: 2, 三: 3 };
   m = t.match(/([一二两三])价(阳|阴)离子/); if (m) return (m[2] === '阴' ? -1 : 1) * cn[m[1]];
   m = t.match(/带\s*([一二两三\d])\s*个?\s*(正|负)电荷/); if (m) return (m[2] === '负' ? -1 : 1) * (cn[m[1]] || +m[1]);
-  if (/阳离子|cation\b/i.test(t)) return 1;
-  if (/阴离子|anion\b/i.test(t)) return -1;
+  // 写明价态的单个离子：Fe3+、Cu2+、OH-
+  m = t.match(/(?<![A-Za-z0-9])(?:[A-Z][a-z]?|OH|NH4|NO3|SO4|CO3|PO4)\s*\^?(\d?)([+-])(?=\s*(?:离子|的|在|，|,|。|$))/); if (m) return (m[2] === '-' ? -1 : 1) * (+m[1] || 1);
+  // “阴离子交换膜”“阳离子树脂”“非离子表面活性剂”说的是材料，不是体系带电
+  const w = t.replace(/[阴阳]离子(?:型|性)?\s*(?:交换|聚合|表面活性|树脂|膜|通道|传输|传导)/g, ' ');
+  if (/阳离子|cation\b/i.test(w)) return 1;
+  if (/阴离子|anion\b/i.test(w)) return -1;
   if (/中性|neutral/i.test(t)) return 0;
   return null;
 }
@@ -51,21 +55,28 @@ const SOLV = [
   [/\bdmf\b|二甲基甲酰胺|dimethylformamide/i, 'n,n-DiMethylFormamide', 'dmf'], [/正己烷|n-?hexane|己烷/i, 'n-Hexane', 'hexane'],
   [/乙醚|diethyl\s*ether|\bether\b/i, 'DiethylEther', 'ether'], [/苯溶剂|溶剂\s*(?:为|是|:|：)?\s*苯|in\s+benzene|benzene\s+solvent/i, 'Benzene', 'benzene'],
 ];
+const solventsIn = (seg) => SOLV.map(([re, g, x]) => ({ i: seg.search(re), g, x })).filter(m => m.i >= 0).sort((p, q) => p.i - q.i);
+// 溶剂只从“……溶剂 / 溶液中”“溶剂为……”“在……中”“in ……”“SMD(……)”这些位置里取，不把被计算的分子名称当成溶剂。
+// 返回 { g, x }（Gaussian / xtb 写法）；{ ambiguous: [名称…] } 表示有几种可能，不自动填；null 表示没提到
 function solvent(t) {
   if (/气相|真空中|gas[\s-]*phase|in\s+vacuum|无溶剂|不加溶剂/i.test(t)) return { g: '', x: '' };
-  // 只在明显是溶剂语境时识别，避免把分子名称里的“水/苯”当成溶剂
-  const ctx = /溶剂|溶液|solvent|solvation|smd|pcm|cpcm|alpb|gbsa|in\s+\w+|在.{0,6}中|水相|水溶液/i.test(t);
-  if (!ctx) return null;
   if (/水相|水溶液|aqueous/i.test(t)) return { g: 'Water', x: 'water' };
-  for (const [re, g, x] of SOLV) if (re.test(t)) return { g, x };
-  return null;
+  const near = [                                             // [位置, 取离溶剂字样最近的一个：末尾 -1 / 开头 0]
+    [/([^，,。；;]{0,16}?)(?:做|作为?|为)?\s*溶剂(?!模型|化|\s*(?:为|是|用|选|[:：=]))/i, -1], [/([^，,。；;]{1,16}?)\s*溶液/i, -1],
+    [/(?:溶剂|solvent)\s*(?:为|是|用|选|[:：=])?\s*([^，,。；;]{1,24})/i, 0], [/\b(?:smd|i?e?f?pcm|cpcm|alpb|gbsa)\s*[(（=:：\s]\s*([^，,。；;)）]{1,20})/i, 0],
+    [/在([^，,。；;在]{1,10}?)(?:之?中|里|环境)/, -1], [/\bin\s+([\w\s-]{2,24})/i, 0]];
+  for (const [re, end] of near) { const m = t.match(re); const hit = m && solventsIn(m[1]); if (hit?.length) { const { g, x } = hit.at(end); return { g, x }; } }
+  if (!/溶剂|溶液|solvent|solvation|\bsmd\b|\b\w?pcm\b|\balpb\b|\bgbsa\b/i.test(t)) return null;
+  const all = solventsIn(t.replace(/(?:水|甲醇|乙醇|乙腈|丙酮|甲苯|苯)分子/g, ' '));
+  return all.length === 1 ? { g: all[0].g, x: all[0].x } : all.length ? { ambiguous: all.map(m => m.g) } : null;
 }
+const solventNote = (sv) => (sv?.ambiguous ? [`提到了 ${sv.ambiguous.join('、')}，分不清哪个是溶剂，没有自动填写：请写成“溶剂为 ……”或在表单里选`] : []);
 
 // ---------- Gaussian ----------
 const METHOD_RE = [
   [/ωb97x-?d|wb97x-?d|wb97xd/i, 'wB97XD'], [/m06-?2x/i, 'M062X'], [/cam-?b3lyp/i, 'CAM-B3LYP'], [/b2plyp/i, 'B2PLYP'], [/b3lyp/i, 'B3LYP'],
   [/pbe0|pbe1pbe/i, 'PBE1PBE'], [/tpssh/i, 'TPSSh'], [/bp86/i, 'BP86'], [/m06-?l\b/i, 'M06L'], [/\bm06\b/i, 'M06'], [/mn15/i, 'MN15'],
-  [/\bmp2\b/i, 'MP2'], [/\bhf\b|hartree[-\s]?fock/i, 'HF'], [/\bpbe\b/i, 'PBEPBE'],
+  [/\bmp2\b/i, 'MP2'], [/\bhf\b(?!\s*(?:分子|体系|团簇|二聚|在|与|和|的结构))|hartree[-\s]?fock/i, 'HF'], [/\bpbe\b/i, 'PBEPBE'],
 ];
 const BASIS_RE = [
   [/def2-?qzvp/i, 'def2QZVP'], [/def2-?tzvpp/i, 'def2TZVPP'], [/def2-?tzvp/i, 'def2TZVP'], [/def2-?svp/i, 'def2SVP'],
@@ -98,14 +109,16 @@ export function parseGaussianIntent(text) {
   const t = String(text); const p = {}; const notes = [];
   const job = gaussianJob(t); if (job) p.job = job;
   for (const [re, v] of METHOD_RE) if (re.test(t)) { p.method = v; break; }
-  if (!p.method) p.method = catalogHit(GAUSSIAN_METHODS, t) || undefined;
+  const molHF = /\bhf\b\s*(?:分子|体系|团簇|二聚|在|与|和|的结构)/i.test(t) && !p.method;
+  if (molHF) notes.push('“HF”按氟化氢分子理解，没有当作 Hartree–Fock 方法；要用 HF 方法请写“HF/基组”');
+  if (!p.method) p.method = catalogHit(GAUSSIAN_METHODS, molHF ? t.replace(/\bhf\b/ig, ' ') : t) || undefined;
   if (p.method && /非限制|unrestricted|开壳层/i.test(t) && !/^U/.test(p.method)) p.method = 'U' + p.method;
   for (const [re, v] of BASIS_RE) if (re.test(t)) { p.basis = v; break; }
   if (!p.basis) p.basis = catalogHit(GAUSSIAN_BASIS, t) || undefined;
   if (/d3\s*\(?bj\)?|gd3bj|d3bj/i.test(t)) p.dispersion = 'GD3BJ';
   else if (/d3\s*\(?zero\)?|gd3\b|\bd3\b/i.test(t)) p.dispersion = 'GD3';
   else if (/不加色散|无色散|no\s+dispersion|without\s+dispersion/i.test(t)) p.dispersion = 'none';
-  const sv = solvent(t); if (sv) p.solvent = sv.g;
+  const sv = solvent(t); if (sv && !sv.ambiguous) p.solvent = sv.g; notes.push(...solventNote(sv));
   if (/\bsmd\b/i.test(t)) p.solventModel = 'SMD'; else if (/\bcpcm\b/i.test(t)) p.solventModel = 'CPCM'; else if (/\bpcm\b|iefpcm/i.test(t)) p.solventModel = 'PCM';
   const q = charge(t); if (q != null) p.charge = q;
   const m = multiplicity(t); if (m != null) p.multiplicity = m;
@@ -116,9 +129,11 @@ export function parseGaussianIntent(text) {
   if (/\bnbo\b|自然键轨道/i.test(t)) extra.push('Pop=NBO');
   if (/稳定性|stable=opt|wavefunction stability/i.test(t)) extra.push('Stable=Opt');
   if (/ultrafine|超细格点|精细格点/i.test(t)) extra.push('Int=UltraFine');
-  if (/\bnstates\s*=?\s*(\d+)|(\d+)\s*个激发态/i.test(t) && (p.job === 'td' || p.job === 'opttd')) { const n = +(t.match(/nstates\s*=?\s*(\d+)/i)?.[1] || t.match(/(\d+)\s*个激发态/)[1]); notes.push(`激发态数目 ${n}：已写入附加关键词`); extra.push(`TD=(NStates=${n})`); }
+  if (/\bnstates\s*=?\s*(\d+)|(\d+)\s*个激发态/i.test(t) && (p.job === 'td' || p.job === 'opttd')) { const n = +(t.match(/nstates\s*=?\s*(\d+)/i)?.[1] || t.match(/(\d+)\s*个激发态/)[1]); extra.push(`TD=(NStates=${n})`); }
   if (extra.length) p.extraRoute = extra.join(' ');
-  if (p.method && /m06|wb97xd|b97d|b2plyp/i.test(p.method) && p.dispersion && p.dispersion !== 'none') notes.push(`${p.method} 已含色散或不常加 D3，请确认是否需要 ${p.dispersion}`);
+  if (/stable=opt/i.test(p.extraRoute || '') && /opt|freq|irc|scan|ts/.test(p.job || '')) { p.extraRoute = extra.filter(x => x !== 'Stable=Opt').join(' ') || undefined; notes.push('波函数稳定性检查（Stable=Opt）要单独做一次单点，不能和优化 / 频率写在一起：优化完成后任务选“单点能”，附加关键词写 Stable=Opt'); }
+  if (/自由基|radical/i.test(t) && m == null) notes.push('描述里有“自由基”：多重度按电子数自动取，请核对是否为 2');
+  const dn = dispersionNote(p.method || '', p.dispersion); if (p.method && dn) notes.push(`${p.method} ${dn}，${p.dispersion} 不会写入`);
   return { params: p, notes };
 }
 
@@ -150,7 +165,9 @@ export function parseVaspIntent(text) {
   else { const f = t.match(/(?:力|force)\s*(?:收敛)?\s*(?:到|<|小于|=)?\s*(0?\.\d+)\s*(?:ev\/?[aÅ])/i); if (f) p.ediffg = -Math.abs(+f[1]); }
   const T = t.match(/(\d{2,4})\s*k\b/i); if (T && p.task === 'aimd') p.aimdT = +T[1];
   const ps = t.match(/(\d+(?:\.\d+)?)\s*ps\b/i), st = t.match(/(\d{3,6})\s*步/);
-  if (p.task === 'aimd') { if (st) p.aimdSteps = +st[1]; else if (ps) { p.aimdSteps = Math.round(+ps[1] * 1000 / (/(含|有)\s*h|hydrogen|水/.test(t) ? 0.5 : 1)); notes.push(`${ps[1]} ps 按步长 ${/(含|有)\s*h|hydrogen|水/.test(t) ? 0.5 : 1} fs 换算为 ${p.aimdSteps} 步`); } }
+  const fs = t.match(/(?:步长|potim|time\s*step)\s*(?:为|是|=|:|：)?\s*(\d+(?:\.\d+)?)\s*(?:fs)?/i) || t.match(/(\d+(?:\.\d+)?)\s*fs\b/i);
+  // 只写了总时长时先记下来：步长与结构有关（含 H 为 0.5 fs），生成输入时再换算成步数
+  if (p.task === 'aimd') { if (fs) p.aimdPotim = +fs[1]; if (st) p.aimdSteps = +st[1]; else if (ps) p.aimdPs = +ps[1]; }
   const nodes = t.match(/(\d+)\s*(?:个)?\s*(?:节点|nodes?)\b/i); if (nodes) p.nodes = +nodes[1];
   const nc = t.match(/ncore\s*=?\s*(\d+)/i); if (nc) p.ncore = +nc[1];
   const wt = walltime(t); if (wt) p.walltime = wt;
@@ -170,7 +187,7 @@ export function parseXtbIntent(text) {
   else if (/单点|single[\s-]*point|\bsp\b/i.test(t)) p.mode = 'sp';
   else if (/优化|opt/i.test(t)) p.mode = 'opt';
   if (/gfn-?ff|力场/i.test(t)) p.gfn = 'ff'; else if (/gfn-?1/i.test(t)) p.gfn = 1; else if (/gfn-?0/i.test(t)) p.gfn = 0; else if (/gfn-?2/i.test(t)) p.gfn = 2;
-  const sv = solvent(t); if (sv) p.solvent = sv.x;
+  const sv = solvent(t); if (sv && !sv.ambiguous) p.solvent = sv.x; notes.push(...solventNote(sv));
   if (/\bgbsa\b/i.test(t)) p.solventModel = 'gbsa'; else if (/\balpb\b/i.test(t)) p.solventModel = 'alpb';
   const q = charge(t); if (q != null) p.charge = q;
   const u = t.match(/(?:未成对电子|uhf)\s*(?:数)?\s*(?:为|是|=|:|：)?\s*(\d+)/i); const m = multiplicity(t);
@@ -206,13 +223,13 @@ export function parseIntent(text, software = null) {
 export const PARAM_LABEL = {
   job: '任务', method: '泛函', basis: '基组', dispersion: '色散', solvent: '溶剂', solventModel: '溶剂模型', charge: '电荷', multiplicity: '多重度',
   nproc: '核数', mem: '内存', walltime: '时长', extraRoute: '附加关键词', task: '任务', encut: 'ENCUT', kspacing: 'k 点间距', ispin: '自旋', ivdw: '色散',
-  gga: '泛函', ldauText: 'DFT+U', dipole: '偶极修正', ediffg: 'EDIFFG', aimdT: '温度', aimdSteps: '步数', nodes: '节点数', ncore: 'NCORE', mode: '任务',
+  gga: '泛函', ldauText: 'DFT+U', dipole: '偶极修正', ediffg: 'EDIFFG', aimdT: '温度', aimdSteps: '步数', aimdPs: '总时长(ps)', aimdPotim: '步长(fs)', nodes: '节点数', ncore: 'NCORE', mode: '任务',
   gfn: '方法', uhf: '未成对电子', optLevel: '优化精度', ewin: '能量窗口', mdTemp: '温度', mdTime: '时长(ps)', recipe: '分析内容',
 };
 
 // ---------- 新建结构：一句话描述 → 分子 / 晶体 / 表面 ----------
 import { findMaterial, ALIAS, MATERIALS } from './crystal.js';
-import { GAUSSIAN_METHODS, GAUSSIAN_BASIS } from './catalog.js';
+import { GAUSSIAN_METHODS, GAUSSIAN_BASIS, dispersionNote } from './catalog.js';
 import { parseIon, normalizeSup, CN_EL } from './complex.js';
 import { normalizeSymbol, Z } from './elements.js';
 const CNUM = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10, 十二: 12 };

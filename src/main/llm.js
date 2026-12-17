@@ -1,3 +1,5 @@
+import { checkLLMUrl } from '../core/net.js';
+
 // OpenAI 兼容的大模型接口（DeepSeek / 通义千问 / Kimi / 智谱 / 自建 vLLM、Ollama 等）
 // 密钥只保存在主进程，渲染进程拿不到明文。
 // 预设的模型名会随服务商更新而变化：设置页提供“获取模型列表”（GET /models），不必手动记模型名。
@@ -28,6 +30,9 @@ function friendly(status, json, txt) {
 }
 
 async function request(fetchImpl, url, { method = 'GET', apiKey, body, timeoutMs = 180000, reqId = null, retries = 1 }) {
+  const c = checkLLMUrl(url);
+  if (!c.ok) throw new Error(c.reason);
+  if (!c.open && !apiKey) throw new Error(`还没有设置 ${c.host} 的 API 密钥（设置 → AI 模型），没有发送任何内容`);
   for (let attempt = 0; ; attempt++) {
     const ctrl = new AbortController();
     if (reqId) controllers.set(reqId, ctrl);

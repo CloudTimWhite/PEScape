@@ -22,7 +22,13 @@ src/
     gjf.js         Gaussian 输入的通用解析：段落布局（行号）、路由行分词 / 合并 / 增删关键词、--Link1-- 拆分
     basis.js       Gaussian 内置基组的元素覆盖表、GenECP 段落（SDD / LANL2DZ / def2-ECP / Stuttgart 小核 / 镧系 4f 进核大核）、BSE gaussian94 解析
     rules/engine.js    规则引擎：运行规则表、应用修改、全部自动修复、规则自检（正反例）
-    rules/gaussian.js  Gaussian 输入检查规则库（46 条，每条带正反例；能自动修复的给出 edit）
+    rules/gaussian.js  Gaussian 输入检查规则库（49 条，每条带正反例；能自动修复的给出 edit）
+    system.js      体系分类：金属 / 化合物 / 分子、哪些方向是真空；展宽、k 点间距的默认值都从这里取
+    spin.js        离子未成对电子数、分子默认多重度与候选自旋态、VASP 初始磁矩、反铁磁排列（Gaussian / xTB / VASP / 建模共用）
+    symmetry.js    平移对称（原胞判断与转换）、点群、不可约 k 点、晶格类型识别
+    shell.js       拼进超算命令的名称与路径校验 / 加引号、敏感文件判断、本地安全文件名
+    net.js         AI 接口地址判断（本机 / 内网 / 公网）、按域名分开的密钥名称、“现在能不能用 AI”
+    calcmeta.js    清理 qf_calc.json / jobs.json（可能来自别人的项目）
     vasp.js        INCAR/KPOINTS/POSCAR 生成、POTCAR 拼接方案、校验、OUTCAR/OSZICAR/DOSCAR 解析、报错诊断
     potcar.js      POTCAR 库查找脚本（vaspkit / 环境变量 / 常见位置 / 搜索）、候选排序、缺失解析、作业脚本拼接行改写
     limits.js      提交被拒的识别与中文说明、队列 / 分区核数限制查询与解析、核数建议、改写脚本核数（调度指令 + mpirun -np）
@@ -100,6 +106,7 @@ test/
   patrol.test.js   运行中巡检（用真实 bash 执行巡检命令）：Gaussian 优化/频率/报错、VASP 弛豫/AIMD、xTB/CREST、时长与日志停滞
   tools.test.js    xTB/CREST 检测与环境设置、GitHub 安装包选择、本机 Multiwfn 运行
   v107.test.js     1.0.7：自己安装的 xTB/CREST（多版本、GLIBC、conda、路径空格）、自动探测填写加载命令、作业脚本补环境行；表面掺杂、吸附在掺杂原子上、dope / place_on、描述解析
+  v004.test.js     v0.0.4：安全与化学参数，每个问题一组正反例；材料库 × 任务全量生成自检
   mock-sshd.js     模拟超算：真实 bash + SFTP + 假 Slurm + 假 g16/vasp/xtb/crest/Multiwfn
   e2e/             Electron 端到端测试（Playwright）+ 假大模型
                    full / flows2 / flows3（首次向导、建模、AI 建模提交）/ faults（故障注入）/ looks（深浅主题截图）
@@ -108,6 +115,7 @@ test/
                    flows11（v0.0.2：POTCAR 库查找与提交时修复）
                    flows12（v0.0.3：提交被拒“核数超过上限”时查询队列限制并修复）
                    flows13（v0.0.3：-np / NCORE / k 点检查与一键修复、找不到 vasp_std 时选程序、作业失败诊断）
+                   flows14（v0.0.4：无密钥不外发、密钥分开、自旋态点选、换原胞、POTCAR 跟随 POSCAR、恶意项目文件、NELECT、AI 权限）
                    flows9（1.0.7：新标志、自动探测 / 安装窗口识别 ~/BMZ 下的 xTB/CREST 并能提交、掺杂建模与 AI 修改、启动页）
                    flows8（1.0.6：赝势方案与 BSE、保存 / 接受 / 提交前检查、规则一键修复、文件夹检查、AI 写入前检查、xTB 预优化、CREST QCG）
                    flows6（1.0.3/1.0.4）/ flows7（1.0.5：提交时浏览超算目录、重复关键词一键合并、AI 检查、定位文件、超算 fchk→Multiwfn、表面预设与终止面、CREST 结果页）
@@ -139,6 +147,7 @@ xvfb-run -a node test/e2e/flows10.mjs   # 1.0.7：下拉框选项完整、选了
 xvfb-run -a node test/e2e/flows11.mjs   # v0.0.2：POTCAR 库查找（vaspkit / 环境变量 / 搜索）、提交时找不到 POTCAR 自动修复
 xvfb-run -a node test/e2e/flows12.mjs   # v0.0.3：LSF “Too many tasks requested” → 查询队列上限 → 改核数重新提交；探测用 bhosts 槽数
 xvfb-run -a node test/e2e/flows13.mjs   # v0.0.3：module 只提供 vasp / vasp-gamma → 提交前选程序；-np 48 vs 24 核、NCORE=32 一键修复；execvp 失败诊断
+xvfb-run -a node test/e2e/flows14.mjs   # v0.0.4：无密钥不外发、自旋态点选、换原胞、POTCAR 跟随 POSCAR、恶意项目文件、AI 权限
 xvfb-run -a node test/e2e/flows9.mjs    # 1.0.7：标志、xTB/CREST 自动探测与采用已安装版本、掺杂建模与 AI 修改、启动页
 node scripts/check-inputs.mjs <文件夹>  # 用规则库批量检查一批 .gjf（收集误报 / 漏报，扩充 test/corpus）
 node scripts/rules-doc.mjs             # 生成 docs/RULES.md（规则清单）

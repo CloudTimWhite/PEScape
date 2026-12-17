@@ -448,7 +448,7 @@ function findLine(text, msg) {
 function setProblems(list, tab) { state.problems = list; emit('problems', { list, tab }); }
 
 // ---------- 结果视图 ----------
-const SIB = ['OUTCAR', 'OSZICAR', 'INCAR', 'vasp.out', 'crest.energies', 'crest_conformers.xyz', 'crest_best.xyz', 'xtbopt.xyz', 'grow/cluster.xyz', 'ensemble/crest_best.xyz'];
+const SIB = ['OUTCAR', 'OSZICAR', 'INCAR', 'POSCAR', 'vasp.out', 'crest.energies', 'crest_conformers.xyz', 'crest_best.xyz', 'xtbopt.xyz', 'grow/cluster.xyz', 'ensemble/crest_best.xyz'];
 async function siblingsFor(tab) {
   if (tab.remote) {
     const dir = tab.path.replace(/\/[^/]*$/, '');

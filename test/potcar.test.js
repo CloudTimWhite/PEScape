@@ -48,7 +48,7 @@ test('作业脚本里的 POTCAR 拼接行改成新路径；没有这一行时不
   assert.equal(retargetPotcar('#!/bin/bash\necho hi\n', neu), '#!/bin/bash\necho hi\n');
   // 路径里的 $ 不会被当成替换模式
   assert.ok(retargetPotcar(s, 'cat $HOME/p/C/POTCAR > POTCAR').includes('$HOME/p/C/POTCAR'));
-  assert.equal(potcarCheckScript('/x/', ['C', 'Ti_sv']), '[ -f "/x/C/POTCAR" ] || echo "MISSING C"; [ -f "/x/Ti_sv/POTCAR" ] || echo "MISSING Ti_sv"; true');
+  assert.equal(potcarCheckScript('/x/', ['C', 'Ti_sv']), '[ -f /x/C/POTCAR ] || echo "MISSING C"; [ -f /x/Ti_sv/POTCAR ] || echo "MISSING Ti_sv"; true');
   assert.deepEqual(parseMissing('MISSING Ti_sv\nMISSING C\n'), ['Ti_sv', 'C']);
 });
 

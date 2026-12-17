@@ -1,4 +1,6 @@
 // 作业调度：Slurm / PBS / LSF 作业脚本生成与状态解析；各软件运行命令
+import { shFile, JOB_ID } from './shell.js';
+
 export const DEFAULT_PROFILE = {
   name: '默认集群', scheduler: 'slurm', partition: '', account: '', qos: '', nodes: 1, coresPerNode: 32, memPerNodeGB: 128,
   walltime: '24:00:00', extraDirectives: '', modules: { gaussian: 'module load gaussian/g16', vasp: 'module load vasp/6.4',
@@ -64,12 +66,20 @@ export function header(profile, opts = {}) {
 
 export const workdir = (sched) => ({ slurm: 'cd "${SLURM_SUBMIT_DIR:-$PWD}"', pbs: 'cd "${PBS_O_WORKDIR:-$PWD}"', lsf: 'cd "${LS_SUBCWD:-$PWD}"', none: 'cd "$(dirname "$0")"' }[sched] || 'cd "$PWD"');
 
+// 每个作业用自己的临时目录：同时跑几个作业互不影响，正常结束后删除；失败时保留并写出位置，便于查看或续算
+const JOBID = { slurm: '${SLURM_JOB_ID:-$$}', pbs: '${PBS_JOBID:-$$}', lsf: '${LSB_JOBID:-$$}' };
+export function scratchLines(p) {
+  const own = /JOB_?ID|\$\$/i.test(p.gaussScratch) ? '' : `/${JOBID[p.scheduler] || '$$'}`;
+  return { setup: [`export GAUSS_SCRDIR="${String(p.gaussScratch).replace(/\/+$/, '').replace(/^~(?=\/|$)/, '$HOME')}${own}"`, 'mkdir -p "$GAUSS_SCRDIR"'],
+    done: 'if [ "$code" -eq 0 ] && [ -n "$GAUSS_SCRDIR" ]; then rm -rf -- "$GAUSS_SCRDIR"; else echo "Scratch files kept in $(hostname):$GAUSS_SCRDIR"; fi' };
+}
 export function gaussianScript(profile, { input = 'job.gjf', name, nproc, memGB, walltime } = {}) {
   const p = { ...DEFAULT_PROFILE, ...profile };
   const base = input.replace(/\.(gjf|com)$/i, '');
+  const scr = scratchLines(p);
   return [header(p, { name: name || base, nodes: 1, ntasks: 1, cpus: nproc || p.coresPerNode, walltime, memGB: memGB ? Math.ceil(memGB * 1.15) : null }),
-    workdir(p.scheduler), p.modules.gaussian || '', `export GAUSS_SCRDIR=${p.gaussScratch}`, 'mkdir -p "$GAUSS_SCRDIR"',
-    `${p.exe.gaussian} < ${input} > ${base}.log`, 'code=$?', `[ -f ${base}.chk ] && ${p.exe.formchk} ${base}.chk ${base}.fchk`,
+    workdir(p.scheduler), p.modules.gaussian || '', ...scr.setup,
+    `${p.exe.gaussian} < ${input} > ${base}.log`, 'code=$?', `[ -f ${base}.chk ] && ${p.exe.formchk} ${base}.chk ${base}.fchk`, scr.done,
     'echo "QF_DONE $code"', ''].join('\n');
 }
 export function vaspScript(profile, { name = 'vasp', nodes, exe = 'vasp_std', walltime, potcarCmd = '' } = {}) {
@@ -78,6 +88,8 @@ export function vaspScript(profile, { name = 'vasp', nodes, exe = 'vasp_std', wa
   const np = N * p.coresPerNode;
   const launcher = p.scheduler === 'slurm' && /srun/.test(p.exe.mpirun) ? `${p.exe.mpirun}` : `${p.exe.mpirun} -np ${np}`;
   return [header(p, { name, nodes: N, ntasks: p.coresPerNode, walltime }), workdir(p.scheduler), p.modules.vasp || '',
+    // 每个 MPI 进程只用 1 个线程（VASP 6 混合并行版默认会多开，互相抢核）；放开栈空间，避免段错误
+    'export OMP_NUM_THREADS=1', 'ulimit -s unlimited 2>/dev/null || true',
     potcarCmd ? `[ -s POTCAR ] || ${potcarCmd}` : '', `${launcher} ${p.exe[exe] || exe} > vasp.out 2>&1`, 'echo "QF_DONE $?"', ''].filter(l => l !== null).join('\n');
 }
 export function xtbScript(profile, { name = 'xtb', command, env = '', nproc, walltime, crest = false } = {}) {
@@ -96,7 +108,8 @@ export function multiwfnScript(profile, { name = 'mwfn', command, pre = [], npro
     cmd, 'echo "QF_DONE $?"', ''].join('\n');
 }
 
-export function submitCommand(sched, script) {
+export function submitCommand(sched, name) {
+  const script = shFile(name);
   return { slurm: `sbatch ${script}`, pbs: `qsub ${script}`, lsf: `bsub < ${script}`, none: `nohup bash ${script} > ${script}.log 2>&1 & echo $!` }[sched];
 }
 export function parseSubmitOutput(sched, text) {
@@ -116,13 +129,15 @@ export function statusCommand(sched, user = '$USER') {
     none: 'ps -eo pid,etime,args | grep -E "g16|vasp|xtb|crest|Multiwfn" | grep -v grep',
   }[sched];
 }
-export function historyCommand(sched, ids = []) {
+// 作业号来自项目里的记录文件，可能不是本机写的：只把合法的作业号拼进命令
+export function historyCommand(sched, all = []) {
+  const ids = all.map(String).filter(x => JOB_ID.test(x));
   if (sched === 'slurm' && ids.length) return `sacct -j ${ids.join(',')} -n -P -X -o JobID,JobName,State,Elapsed,ExitCode`;
   if (sched === 'pbs' && ids.length) return `qstat -x ${ids.join(' ')} 2>/dev/null || true`;
   if (sched === 'lsf' && ids.length) return `bjobs -a -noheader -o "jobid stat queue job_name run_time delimiter='|'" ${ids.join(' ')} 2>/dev/null || bjobs -a ${ids.join(' ')}`;
   return null;
 }
-export function cancelCommand(sched, id) { return { slurm: `scancel ${id}`, pbs: `qdel ${id}`, lsf: `bkill ${id}`, none: `kill ${id}` }[sched]; }
+export function cancelCommand(sched, id) { if (!JOB_ID.test(String(id))) throw new Error('作业号不合法：' + String(id).slice(0, 40)); return { slurm: `scancel ${id}`, pbs: `qdel ${id}`, lsf: `bkill ${id}`, none: `kill ${id}` }[sched]; }
 
 const STATE_MAP = {
   PENDING: 'queued', PD: 'queued', CONFIGURING: 'queued', RUNNING: 'running', R: 'running', COMPLETING: 'running', CG: 'running',

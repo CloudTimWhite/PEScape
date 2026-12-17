@@ -1,6 +1,6 @@
 // AI 助手（Cursor 式）：对话 + 工具调用（读文件、生成四种软件的输入、写文件需确认、提交需确认、读远程日志、诊断）
 import { h, $, icon, md, esc, basename, dirname, joinPath, relPath, debounce } from './dom.js';
-import { state, api, emit, on, server, profileOf, log } from './state.js';
+import { state, api, emit, on, server, profileOf, log, potcarMap } from './state.js';
 import { toast, confirmDialog, promptDialog } from './ui.js';
 import { activeTab, openFile, confirmDiff, languageFor, getEditor, setText, runValidation, markSaved, reviewChange } from './editor.js';
 import { rewriteStructureFile, canRewrite } from '../../core/inputedit.js';
@@ -9,16 +9,20 @@ import { isConnected, ensureConnected } from './remote.js';
 import { submitDir, refreshJobs, remoteDirFor, submitRoot } from './jobs.js';
 import { multiwfnLocal, runMultiwfnLocal } from './localrun.js';
 import { prepareCalc, transformStructure, mergeProfile, SOFTWARE } from './calc.js';
-import { parseStructure, formula, detectSlab, latticeParams, electronCount, closeContacts, elementCounts, writeXYZ } from '../../core/structure.js';
+import { parseStructure, formula, latticeParams, electronCount, closeContacts, elementCounts, writeXYZ } from '../../core/structure.js';
 import { Z } from '../../core/elements.js';
+import { guessSpin } from '../../core/spin.js';
+import { systemOf, systemLabel } from '../../core/system.js';
+import { SENSITIVE } from '../../core/shell.js';
 import { analyzeFile, detectKind } from '../../core/analyze.js';
-import { validateGaussianInput, defaultMultiplicity, JOB_TYPES, COMMON_METHODS } from '../../core/gaussian.js';
+import { validateGaussianInput, JOB_TYPES, COMMON_METHODS } from '../../core/gaussian.js';
 import { validateVaspInputs, TASKS } from '../../core/vasp.js';
 import { XTB_MODES } from '../../core/xtb.js';
 import { RECIPES } from '../../core/multiwfn.js';
 import { buildMolecule, buildCrystal, buildSlab, buildComplex, saveStructure, describe, defaultName, BUILD_TOOL_DEFS } from './build.js';
 import { applyEdits, EDIT_OPS_DOC } from '../../core/molecule.js';
 import { VASP_FUNCTIONAL_HELP, VASP_IVDW } from '../../core/catalog.js';
+import { dangersIn } from '../../core/ascii.js';
 import { MATERIALS } from '../../core/crystal.js';
 import { miniViewer } from './viewer.js';
 
@@ -30,13 +34,17 @@ const MAX_ROUNDS = 12;
 const clip = (s, n = 7000) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n) + `\n…（已截断，共 ${s.length} 字符）` : s; };
 const headTail = (s, n = 2500) => (s.length > 2 * n ? s.slice(0, n) + `\n\n…（中间省略 ${s.length - 2 * n} 字符）…\n\n` + s.slice(-n) : s);
 
+// 当前打开的文件默认随消息附带片段；在对话框上方的标签上点 × 可以不附带，私钥类文件从不附带
+const detached = new Set();
+const attachOk = (t) => !SENSITIVE.test(t.path || t.title) && !detached.has(t.id);
+
 // ---------- 系统提示 ----------
 function systemPrompt() {
   const srv = server(); const p = mergeProfile(profileOf());
   const t = activeTab();
   let ctx = `项目文件夹：${state.root || '（未打开）'}\n`;
   ctx += srv ? `当前超算：${srv.name || srv.host}（${isConnected() ? '已连接' : '未连接'}），调度系统 ${p.scheduler}，默认分区 ${p.partition || '默认'}，每节点 ${p.coresPerNode} 核 / ${p.memPerNodeGB} GB，默认提交目录 ${submitRoot(p)}\n` : '当前超算：未配置\n';
-  if (t) {
+  if (t && attachOk(t)) {
     const text = t.model.getValue();
     ctx += `\n用户正在查看：${t.remote ? '远程文件 remote:' + t.path : relPath(state.root, t.path)}（类型 ${t.fileKind}${t.dirty ? '，有未保存修改' : ''}）\n`;
     if (!/^POTCAR/i.test(t.title)) ctx += '```\n' + headTail(text, t.kind === 'result' ? 2000 : 3000) + '\n```\n';
@@ -53,16 +61,17 @@ function systemPrompt() {
 2. 工具返回后，用几句话说明关键参数的选择理由（方法/基组、电荷与多重度、k 点、ENCUT、溶剂等），列出校验警告，提醒用户核对；然后调用 write_files 把方案写入项目（界面会让用户确认）。
 3. 修改已有文件用 edit_file（给出完整的新内容；界面会显示对比让用户确认）。
 4. 只有用户明确要求提交时才调用 submit_job；提交前文件必须已写入项目。
-5. 不知道文件内容时先用 list_files / read_file / structure_info / remote_read 查看，不要猜测。读取远程日志优先用 tail。
+5. 不知道文件内容时先用 list_files / read_file / structure_info / remote_read 查看，不要猜测。读取远程日志优先用 tail。超算上只能直接读本项目的作业目录，其他位置会先请用户允许，不要为了试探而读取无关目录；私钥、凭据类文件一律不读。
 6. 用户没有结构文件时，先建模再生成输入：分子用 build_molecule（优先给准确的 SMILES，注意电荷与立体化学）；晶体用 build_crystal（材料库没有的化合物给 lattice + basis 全部原子分数坐标）；表面/吸附用 build_surface（用户给 Å 尺寸时用 target_size / target_c；掺杂 / 元素替换用 dopant_element、dopant_host、dopant_count，吸附在掺杂原子上 site 设为 "dopant"）；两个或更多反应物、金属离子 + 分子、水合离子用 build_complex（例如“咖啡因与 Ce4+ 反应”必须同时包含两者，并说明选择的反应位点）；修改已有结构用 edit_structure（表面掺杂用 dope，把吸附分子移到某原子上方用 place_on，不必先查原子序号）。多组分 / 金属配位 / 显式溶剂体系建好后，先用 preoptimize_structure 做 GFN2-xTB 预优化（过渡态初猜用 keep_pairs 保持反应距离），再用预优化后的文件生成 DFT 输入。保存后再把 structure_path 指向该文件调用 make_*。只有 SMILES 无法描述的体系（金属配合物、过渡态猜测、团簇）才直接写 XYZ，并提醒用户先用 xTB 预优化。
 7. POTCAR 受 VASP 许可保护：绝不读取、索取或输出 POTCAR 内容；软件会在超算上自动拼接。
 8. 涉及具体数值（如 U 值、实验数据、文献结论）时，若无可靠依据就说明需要用户查证，不要编造。
 9. 建模细节：吸附分子会自动让配位原子（羰基/自由基 O、sp² N、CO 的 C）朝下，可用 orient 改为 flat / upright；板层放在晶胞底部、真空在上方；表面默认 4 层、3×3、真空 15 Å、固定底两层；过渡态搜索先用 build_complex(ts=true) 搭反应前复合物，再建议 xTB 约束扫描 → Gaussian Opt=(TS,CalcFC,NoEigenTest) + Freq → IRC；晶格常数为实验值，正式计算前建议先做体相晶格弛豫。
 10. 推荐的常见流程：CREST 构象搜索 → xTB 预优化 → Gaussian DFT 优化+频率 → 单点/激发态 → Multiwfn 分析；表面体系：体相弛豫 → 切表面加真空 → 固定底层弛豫（relax-fixcell，偶极修正）→ 吸附能 → 自洽后 DOS/能带；AIMD 用 Γ 点、含 H 步长 ≤ 0.5 fs。
-11. 写进输入文件和作业脚本的内容只用英文/ASCII（标题、注释、文件名、文件夹名、作业名都不要用中文），超算上的程序和调度系统不一定能处理中文。
-12. 当前集群的调度系统是 ${p.scheduler}${p.scheduler === 'lsf' ? '（LSF：脚本用 #BSUB 指令，提交命令是 bsub < job.sh，查询用 bjobs）' : p.scheduler === 'pbs' ? '（PBS：#PBS 指令，qsub 提交）' : p.scheduler === 'slurm' ? '（Slurm：#SBATCH 指令，sbatch 提交）' : ''}；不要写其他调度系统的指令。
-13. edit_file / edit_structure 修改用户打开的文件时，改动会在编辑器里以红绿对比显示，用户点“接受”才会写入；修改结构文件时不要另存，除非用户要求（gjf 会保留路由行，只换坐标与电荷多重度）。
-14. 使用中文回答，简洁专业，使用 Markdown；路径一律用相对项目根目录的写法。
+11. 软件已自动处理：展宽、k 点间距、自旋与初始磁矩、色散是否有参数、能带路径、POTCAR 顺序与 NELECT。除非用户明确要求，不要用 extra_tags 覆盖它们；校验结果里的 error 要先解决或向用户说明。含过渡金属的分子，多重度要请用户从候选自旋态里确认。
+12. 写进输入文件和作业脚本的内容只用英文/ASCII（标题、注释、文件名、文件夹名、作业名都不要用中文），超算上的程序和调度系统不一定能处理中文。
+13. 当前集群的调度系统是 ${p.scheduler}${p.scheduler === 'lsf' ? '（LSF：脚本用 #BSUB 指令，提交命令是 bsub < job.sh，查询用 bjobs）' : p.scheduler === 'pbs' ? '（PBS：#PBS 指令，qsub 提交）' : p.scheduler === 'slurm' ? '（Slurm：#SBATCH 指令，sbatch 提交）' : ''}；不要写其他调度系统的指令。
+14. edit_file / edit_structure 修改用户打开的文件时，改动会在编辑器里以红绿对比显示，用户点“接受”才会写入；修改结构文件时不要另存，除非用户要求（gjf 会保留路由行，只换坐标与电荷多重度）。
+15. 使用中文回答，简洁专业，使用 Markdown；路径一律用相对项目根目录的写法。
 
 当前环境：
 ${ctx}`;
@@ -82,19 +91,19 @@ const TOOLS = [
   ['make_gaussian_input', '生成 Gaussian 16 计算方案（输入文件 + 作业脚本），返回 proposal_id 与文件内容，尚未写入', {
     structure_path: S('string', '项目中的结构文件'), structure_xyz: S('string', '没有结构文件时，直接给 XYZ 格式坐标（第一行原子数）'),
     job: S('string', '任务类型', { enum: Object.keys(JOB_TYPES) }), method: S('string', `泛函/方法，如 ${COMMON_METHODS.join('、')}；开壳层可写 UB3LYP`), basis: S('string', '基组，如 def2SVP、def2TZVP、6-31G(d)'),
-    dispersion: S('string', 'GD3BJ / GD3 / none'), solvent: S('string', 'SMD 溶剂名，如 Water；留空为气相'), charge: S('integer', '总电荷'), multiplicity: S('integer', '自旋多重度，不填自动'),
+    dispersion: S('string', 'GD3BJ / GD3 / none'), solvent: S('string', 'SMD 溶剂名，如 Water；留空为气相'), charge: S('integer', '总电荷'), multiplicity: S('integer', '自旋多重度；不填自动。含过渡金属时返回候选自旋态，先向用户确认再写入'),
     nproc: S('integer', '核数'), mem: S('string', '内存，如 32GB'), extra_route: S('string', '附加关键词'), extra_sections: S('string', '附加输入段（ModRedundant 等；重元素基组不用自己写）'),
     heavy_ecp: S('string', '基组不覆盖的重元素（如 def2 不含的 Ce–Lu、Pople 基组不含的过渡金属）自动改 GenECP 时用的方案：sdd（默认）、lanl2dz、def2（联网下载 def2-ECP）、stuttgart-rsc、ln-large（镧系 4f 进核大核，不能用于 4f 电子数变化的氧化还原）', { enum: ['sdd', 'lanl2dz', 'def2', 'stuttgart-rsc', 'ln-large'] }),
     ln_valence: S('integer', 'heavy_ecp=ln-large 时镧系的价态（2/3/4，默认 3）'),
     name: S('string', '计算名称'), folder: S('string', '保存文件夹（相对项目根目录）') }],
   ['make_vasp_inputs', '生成 VASP 计算方案（INCAR/KPOINTS/POSCAR/作业脚本；POTCAR 在超算上拼接），可同时做结构处理', {
     structure_path: S('string', '项目中的结构文件（POSCAR/CONTCAR/cif/xyz）'), task: S('string', '任务', { enum: Object.keys(TASKS) }),
-    gga: S('string', '泛函：' + VASP_FUNCTIONAL_HELP() + '（杂化与非局域 vdW 会自动写好整组标签）'), ivdw: S('integer', VASP_IVDW.map(([k, l]) => `${k}(${l})`).join(' / ')), encut: S('number', 'ENCUT（eV），不填自动'), kspacing: S('number', 'k 点间距 1/Å，默认 0.25'),
+    gga: S('string', '泛函：' + VASP_FUNCTIONAL_HELP() + '（杂化与非局域 vdW 会自动写好整组标签）'), ivdw: S('integer', VASP_IVDW.map(([k, l]) => `${k}(${l})`).join(' / ')), encut: S('number', 'ENCUT（eV），不填自动'), kspacing: S('number', 'k 点间距 1/Å，不填时自动（金属 0.2，化合物 0.25，DOS 0.15）'),
     ispin: S('string', 'auto / 1 / 2'), ldau: S('object', 'DFT+U，如 {"Fe":5.3}'), dipole: S('string', 'auto / on / off'), ediffg: S('number', '默认 -0.02'),
     supercell: S('array', '扩胞 [a,b,c]', { items: { type: 'integer' } }), vacuum: S('number', '设置 c 方向真空层厚度（Å）'), fix_layers: S('integer', '固定底部层数'),
     adsorbate_path: S('string', '吸附分子结构文件'), adsorbate_xyz: S('string', '吸附分子 XYZ 坐标'), height: S('number', '吸附高度 Å，默认 2.0'), box: S('number', '分子放入立方盒子的边长'),
-    aimd_temperature: S('number', 'AIMD 温度 K'), aimd_steps: S('integer', 'AIMD 步数'), aimd_potim: S('number', 'AIMD 步长 fs'), thermostat: S('string', 'nose / andersen / langevin'),
-    band_path: S('string', 'fcc / bcc / sc / hex / hex2d'), chgcar_from: S('string', 'DOS/能带：超算上自洽计算目录（复制 CHGCAR）'), nodes: S('integer', '节点数'), ncore: S('integer', 'NCORE'),
+    aimd_temperature: S('number', 'AIMD 温度 K'), aimd_ps: S('number', 'AIMD 总时长 ps（给了它就不用给步数，软件按步长换算）'), aimd_steps: S('integer', 'AIMD 步数'), aimd_potim: S('number', 'AIMD 步长 fs'), thermostat: S('string', 'nose / andersen / langevin'),
+    band_path: S('string', '不填时按晶胞自动识别；可选 fcc / bcc / sc / hex / hex2d'), chgcar_from: S('string', 'DOS/能带：超算上静态自洽的目录（复制 CHGCAR；杂化泛函复制 WAVECAR）'), nodes: S('integer', '节点数'), ncore: S('integer', 'NCORE'),
     extra_tags: S('object', '其他 INCAR 标签，如 {"NELM":200}'), name: S('string', '计算名称'), folder: S('string', '保存文件夹') }, ['structure_path']],
   ['make_xtb_job', '生成 xTB / CREST 计算方案', {
     structure_path: S('string', '结构文件'), structure_xyz: S('string', 'XYZ 坐标'), mode: S('string', '任务', { enum: Object.keys(XTB_MODES) }), gfn: S('string', '2 / 1 / 0 / ff'),
@@ -137,18 +146,36 @@ const TOOL_LABEL = { preoptimize_structure: 'xTB 预优化', build_molecule: '�
   analyze_output: '解析结果', submit_job: '提交作业', job_status: '查询作业', remote_list: '浏览远程目录', remote_read: '读取远程文件', remote_command: '执行远程命令', open_in_editor: '打开文件' };
 
 // ---------- 路径 ----------
-function localPath(p) {
+async function localPath(p) {
   if (!state.root) throw new Error('还没有打开项目文件夹');
   if (!p || p === '.' || p === '/') return state.root;
   const norm = String(p).replace(/\\/g, '/').replace(/^\.\//, '');
-  if (norm.startsWith(state.root.replace(/\\/g, '/'))) return p;
-  if (norm.split('/').includes('..')) throw new Error('路径不能包含 ..');
-  if (/^([a-zA-Z]:|\/)/.test(norm)) throw new Error('只能访问项目文件夹内的文件：' + p);
-  return joinPath(state.root, ...norm.split('/').filter(Boolean));
+  const full = /^([a-zA-Z]:|\/)/.test(norm) ? p : joinPath(state.root, ...norm.split('/').filter(Boolean));
+  await api.fs.inside(state.root, full);          // 主进程按真实路径判断：..、相邻的同名前缀文件夹、符号链接、私钥类文件都会被拒绝
+  return full;
+}
+// AI 在超算上可以直接读的位置：本项目的提交目录和作业目录。其他位置先问用户，同意后这个目录在本次运行里不再问
+const allowedRemote = new Set();
+async function remotePath(p, what = '读取') {
+  if (!(await ensureConnected())) throw new Error('未连接超算');
+  const sid = state.serverId, real = async (x) => (await api.ssh.realpath(sid, x).catch(() => null)) || x;
+  const path = await real(p || '~');
+  if (SENSITIVE.test(String(p)) || SENSITIVE.test(path)) throw new Error('这是私钥或凭据类文件，AI 不能读取：' + p);
+  const under = (dir) => path === dir || path.startsWith(dir.replace(/\/+$/, '') + '/');
+  const own = [remoteDirFor(state.root || '', mergeProfile(profileOf())), ...state.jobs.filter(j => j.server === sid).map(j => j.remoteDir)];
+  let ok = [...allowedRemote].some(k => k.startsWith(sid + '|') && under(k.slice(sid.length + 1)));
+  for (const d of new Set(state.root ? own : own.slice(1))) { if (ok) break; ok = under(await real(d)); }
+  if (!ok) {
+    const yes = await confirmCard(`AI 请求${what}超算上本项目以外的位置`, h('div', {}, h('pre', {}, path), h('div', { class: 'muted' }, '内容会发给你配置的 AI 服务商。同意后，这个位置在本次运行中不再询问')), { ok: '允许', cancel: '不允许' });
+    if (!yes) throw new Error('用户不允许访问这个位置');
+    allowedRemote.add(`${sid}|${path}`);
+  }
+  log(`AI ${what}：${path}`);
+  return path;
 }
 const rel = (p) => relPath(state.root, p);
 async function loadStructureArg(a, key = 'structure') {
-  if (a[key + '_path']) { const p = localPath(a[key + '_path']); return { s: parseStructure(basename(p), (await api.fs.read(p)).text), src: rel(p) }; }
+  if (a[key + '_path']) { const p = await localPath(a[key + '_path']); return { s: parseStructure(basename(p), (await api.fs.read(p)).text), src: rel(p) }; }
   if (a[key + '_xyz']) return { s: parseStructure('ai.xyz', a[key + '_xyz']), src: 'AI 给出的初始坐标', ai: true };
   const t = activeTab();
   if (key === 'structure' && t && ['xyz', 'gjf', 'poscar', 'cif', 'gaussian-log'].includes(t.fileKind)) return { s: parseStructure(t.title, t.model.getValue()), src: t.remote ? t.path : rel(t.path) };
@@ -164,22 +191,22 @@ function proposalResult(r, folder, extra = {}) {
 // ---------- 工具实现 ----------
 const IMPL = {
   async list_files(a) {
-    const dir = localPath(a.path || '');
+    const dir = await localPath(a.path || '');
     const files = await listProjectFiles({ dir, depth: a.depth || 3, max: 300 });
     return { root: state.root, files: files.map(f => (f.type === 'dir' ? f.rel : `${f.rel}  (${f.size} B)`)) };
   },
   async read_file(a) {
     if (/(^|\/)POTCAR/i.test(a.path)) throw new Error('POTCAR 受 VASP 许可保护，不能读取');
-    const p = localPath(a.path); const n = a.max_chars || 6000;
+    const p = await localPath(a.path); const n = a.max_chars || 6000;
     const r = await api.fs.read(p, { maxBytes: Math.max(n * 3, 20000), tail: !!a.tail });
     if (r.binary) return { error: '二进制文件，无法读取' };
     return { path: rel(p), size: r.size, truncated: r.truncated || r.text.length > n, content: a.tail ? r.text.slice(-n) : r.text.slice(0, n) };
   },
   async structure_info(a) {
     const { s, src } = await loadStructureArg({ structure_path: a.path });
-    const ne = electronCount(s, s.charge || 0);
-    const out = { source: src, formula: formula(s), natoms: s.atoms.length, elements: elementCounts(s).cnt, electrons_neutral: electronCount(s, 0), charge_in_file: s.charge ?? null, multiplicity_in_file: s.multiplicity ?? null, default_multiplicity: defaultMultiplicity(s, s.charge || 0), electrons: ne };
-    if (s.lattice) { const lp = latticeParams(s.lattice); out.lattice = Object.fromEntries(Object.entries(lp).map(([k, v]) => [k, +v.toFixed(4)])); const sl = detectSlab(s); out.is_slab = sl.isSlab; if (sl.isSlab) out.vacuum = +sl.vacuum.toFixed(2); out.fixed_atoms = s.atoms.filter(x => x.fix?.some(Boolean)).length; }
+    const ne = electronCount(s, s.charge || 0), spin = guessSpin(s, s.charge || 0);
+    const out = { source: src, formula: formula(s), natoms: s.atoms.length, elements: elementCounts(s).cnt, electrons_neutral: electronCount(s, 0), charge_in_file: s.charge ?? null, multiplicity_in_file: s.multiplicity ?? null, default_multiplicity: spin.multiplicity, ...(spin.note ? { spin_note: spin.note } : {}), ...(spin.options.length ? { spin_candidates: spin.options } : {}), electrons: ne };
+    if (s.lattice) { const lp = latticeParams(s.lattice); out.lattice = Object.fromEntries(Object.entries(lp).map(([k, v]) => [k, +v.toFixed(4)])); const sys = systemOf(s); out.system = systemLabel(sys); out.is_slab = sys.slab; if (sys.vacuum.some(Boolean)) out.vacuum = sys.gaps.map(g => +g.toFixed(2)); out.fixed_atoms = s.atoms.filter(x => x.fix?.some(Boolean)).length; }
     const cc = closeContacts(s); if (cc.length) out.close_contacts = cc.slice(0, 10);
     if (s.atoms.length <= 40) out.coordinates = s.atoms.map((x, i) => `${i + 1} ${x.el} ${x.x.toFixed(4)} ${x.y.toFixed(4)} ${x.z.toFixed(4)}`);
     return out;
@@ -201,7 +228,7 @@ const IMPL = {
       try { const t = surfaceTerminations({ material: bulk ? null : x.material, bulk, miller: x.miller || [1, 1, 1], layers: x.layers || 4 }); return (t.find(o => o.symmetric) || t[0] || { termination: 0 }).termination; } catch { return 0; }
     };
     let bulkStructure = null;
-    if (a.bulk_path) { const p = localPath(a.bulk_path); bulkStructure = parseStructure(basename(p), (await api.fs.read(p)).text); }
+    if (a.bulk_path) { const p = await localPath(a.bulk_path); bulkStructure = parseStructure(basename(p), (await api.fs.read(p)).text); }
     const ads = a.adsorbate_smiles ? { smiles: a.adsorbate_smiles } : a.adsorbate_name ? { name: a.adsorbate_name } : null;
     const r = await buildSlab({ material: bulkStructure ? null : a.material, bulkStructure, miller: a.miller || [1, 1, 1], layers: a.layers || 4, size: a.size || [3, 3], targetSize: a.target_size || null, targetC: a.target_c || null,
       vacuum: a.vacuum ?? 15, fixLayers: a.fix_layers ?? 2, adsorbate: ads, site: a.site || 'top', height: a.height ?? 2.0, orient: a.orient || null, anchor: 'auto', termination: await pickTermination(a, bulkStructure),
@@ -217,7 +244,7 @@ const IMPL = {
     return confirmStructure(r, a.save_as || 'structures/' + defaultName(r.structure));
   },
   async preoptimize_structure(a) {
-    const p = localPath(a.path);
+    const p = await localPath(a.path);
     const s0 = parseStructure(basename(p), (await api.fs.read(p)).text);
     const { xtbPreopt } = await import('./xtbpre.js');
     const q = a.charge ?? s0.charge ?? 0, mult = a.multiplicity ?? s0.multiplicity ?? null;
@@ -227,7 +254,7 @@ const IMPL = {
     return { ...out, energy_Eh: r.energy, rmsd_A: +r.rmsd.toFixed(3), converged: r.converged, where: r.where };
   },
   async edit_structure(a) {
-    const p = localPath(a.path);
+    const p = await localPath(a.path);
     const open0 = state.tabs.find(t => !t.remote && t.path === p);
     const text0 = open0 ? open0.model.getValue() : (await api.fs.read(p)).text;
     const s0 = parseStructure(basename(p), text0);
@@ -272,13 +299,12 @@ const IMPL = {
     let ads = null;
     if (a.adsorbate_path || a.adsorbate_xyz) ads = (await loadStructureArg(a, 'adsorbate')).s;
     const t = transformStructure(s, { box: !s.lattice ? (a.box || 15) : null, supercell: s.lattice ? a.supercell : null, vacuum: s.lattice ? a.vacuum ?? '' : '', adsorbate: ads, height: a.height || 2.0, fixLayers: s.lattice ? a.fix_layers || 0 : 0 });
-    const o = { task: a.task || 'relax-fixcell', gga: a.gga || 'PE', ivdw: a.ivdw ?? 12, kspacing: a.kspacing || 0.25, ispin: a.ispin ? String(a.ispin) : 'auto', ediffg: a.ediffg ?? -0.02,
-      dipole: a.dipole === 'on' ? true : a.dipole === 'off' ? false : 'auto', bandPath: a.band_path || 'fcc', aiGenerated: true, source: 'AI 助手', name: a.name, potcarMap: state.settings?.potcarMap || {}, extra: a.extra_tags || {} };
+    const o = { task: a.task || 'relax-fixcell', gga: a.gga || 'PE', ivdw: a.ivdw ?? 12, kspacing: a.kspacing || null, ispin: a.ispin ? String(a.ispin) : 'auto', ediffg: a.ediffg ?? -0.02,
+      dipole: a.dipole === 'on' ? true : a.dipole === 'off' ? false : 'auto', bandPath: a.band_path || 'auto', chgcarFrom: a.chgcar_from || '', aiGenerated: true, source: 'AI 助手', name: a.name, potcarMap: potcarMap(), extra: a.extra_tags || {} };
     if (a.encut) o.encut = a.encut; if (a.nodes) o.nodes = a.nodes; if (a.ncore) o.ncore = a.ncore;
     if (a.ldau && Object.keys(a.ldau).length) o.ldau = { enabled: true, U: a.ldau };
-    if (o.task === 'aimd') o.aimd = { temperature: a.aimd_temperature || 300, steps: a.aimd_steps || 5000, potim: a.aimd_potim ?? null, thermostat: a.thermostat || 'nose' };
+    if (o.task === 'aimd') o.aimd = { temperature: a.aimd_temperature || 300, steps: a.aimd_steps || 5000, ps: a.aimd_ps || null, potim: a.aimd_potim ?? null, thermostat: a.thermostat || 'nose' };
     const r = prepareCalc('vasp', t.structure, o, profileOf());
-    if (a.chgcar_from) r.files['job.sh'] = r.files['job.sh'].replace(/^(\[ -s POTCAR \])/m, `[ -s CHGCAR ] || cp ${a.chgcar_from.replace(/\/+$/, '')}/CHGCAR .\n$1`);
     r.issues = [...t.notes.map(n => ({ level: 'info', msg: '结构：' + n })), ...r.issues];
     return proposalResult(r, a.folder || r.name);
   },
@@ -298,7 +324,7 @@ const IMPL = {
     const o = { recipe: a.recipe || 'adch', aiGenerated: true };
     let folder = a.folder;
     if (a.gaussian_calc_dir) {
-      const d = localPath(a.gaussian_calc_dir);
+      const d = await localPath(a.gaussian_calc_dir);
       let meta = null; try { meta = JSON.parse((await api.fs.read(joinPath(d, 'qf_calc.json'))).text); } catch { /* */ }
       o.wavefunction = '../' + (meta?.input ? meta.input.replace(/\.(gjf|com)$/i, '.fchk') : 'job.fchk');
       folder = folder || (rel(d) ? rel(d) + '/' : '') + 'mwfn_' + o.recipe;
@@ -315,10 +341,10 @@ const IMPL = {
     if (!folder) throw new Error('需要 folder');
     for (const n of Object.keys(files)) if (/POTCAR/i.test(n) || /[\\/]/.test(n) && n.split(/[\\/]/).includes('..')) throw new Error('不允许写入：' + n);
     files = Object.fromEntries(Object.entries(files).map(([n, t]) => [n, tagAI(n, t)]));
-    const dir = localPath(folder);
+    const dir = await localPath(folder);
     const items = [];
     for (const [n, t] of Object.entries(files)) {
-      const p = joinPath(dir, ...n.split('/'));
+      const p = joinPath(dir, ...n.split('/')); await api.fs.inside(state.root, p);
       let old = null; try { old = (await api.fs.read(p)).text; } catch { /* 新文件 */ }
       items.push({ name: n, path: p, text: t, old });
     }
@@ -360,7 +386,7 @@ const IMPL = {
       if (state.root) await api.provenance.append(state.root, { action: 'ai-edit-remote', by: 'ai', model: lastModel, file: rp, server: server()?.host, reason: a.reason || '' });
       return { written: true, path: 'remote:' + rp };
     }
-    const p = localPath(a.path);
+    const p = await localPath(a.path);
     let old = null; try { old = (await api.fs.read(p)).text; } catch { /* */ }
     let open = state.tabs.find(t => !t.remote && t.path === p);
     if (open) old = open.model.getValue();
@@ -383,7 +409,7 @@ const IMPL = {
     return { written: true, path: rel(p) };
   },
   async validate_inputs(a) {
-    const p = localPath(a.path);
+    const p = await localPath(a.path);
     const st = await api.fs.stat(p);
     const dir = st?.isDir ? p : dirname(p);
     const { entries } = await api.fs.list(dir);
@@ -400,21 +426,20 @@ const IMPL = {
   async analyze_output(a) {
     let text, name, sib = {};
     if (a.path.startsWith('remote:')) {
-      const rp = a.path.slice(7); name = basename(rp);
-      if (!(await ensureConnected())) throw new Error('未连接超算');
+      const rp = await remotePath(a.path.slice(7)); name = basename(rp);
       text = (await api.ssh.read(state.serverId, rp, { maxBytes: 3 * 1048576, tail: true })).text;
       const d = rp.replace(/\/[^/]*$/, '');
-      for (const n of ['OUTCAR', 'OSZICAR', 'INCAR', 'vasp.out']) if (n !== name) { try { sib[n] = (await api.ssh.read(state.serverId, d + '/' + n, { maxBytes: 2 * 1048576, tail: true })).text; } catch { /* */ } }
+      for (const n of ['OUTCAR', 'OSZICAR', 'INCAR', 'POSCAR', 'vasp.out']) if (n !== name) { try { sib[n] = (await api.ssh.read(state.serverId, d + '/' + n, { maxBytes: 2 * 1048576, tail: true })).text; } catch { /* */ } }
     } else {
-      const p = localPath(a.path); name = basename(p);
+      const p = await localPath(a.path); name = basename(p);
       text = (await api.fs.read(p, { maxBytes: 6 * 1048576, tail: true })).text;
-      try { sib = await api.fs.siblings(p, ['OUTCAR', 'OSZICAR', 'INCAR', 'vasp.out', 'crest.energies'].filter(n => n !== name)); } catch { /* */ }
+      try { sib = await api.fs.siblings(p, ['OUTCAR', 'OSZICAR', 'INCAR', 'POSCAR', 'vasp.out', 'crest.energies'].filter(n => n !== name)); } catch { /* */ }
     }
     const r = analyzeFile(name, text, sib);
     return { kind: r.kind, summary: r.summary, issues: (r.issues || []).map(i => `[${i.level}] ${i.title}${i.fix ? '（建议：' + i.fix + '）' : ''}`), tail: clip(text.slice(-1500), 1500) };
   },
   async submit_job(a) {
-    const dir = localPath(a.folder);
+    const dir = await localPath(a.folder);
     // Multiwfn 在本机运行时不需要超算
     let meta0 = null; try { meta0 = JSON.parse((await api.fs.read(joinPath(dir, 'qf_calc.json'))).text); } catch { /* */ }
     if (meta0?.software === 'multiwfn' && multiwfnLocal()) {
@@ -442,22 +467,21 @@ const IMPL = {
       ...(j.patrol?.report ? { patrol: { stage: j.patrol.report.stage, alerts: j.patrol.report.alerts.map(a => `[${a.level}] ${a.msg}`), checked: new Date(j.patrol.last).toISOString() } } : {}) })) };
   },
   async remote_list(a) {
-    if (!(await ensureConnected())) throw new Error('未连接超算');
-    const r = await api.ssh.list(state.serverId, a.path || '~');
+    const r = await api.ssh.list(state.serverId, await remotePath(a.path || '~', '列出'));
     return { path: r.path, entries: r.entries.slice(0, 200).map(e => `${e.type === 'dir' ? e.name + '/' : e.name}  ${e.type === 'dir' ? '' : e.size + ' B'}`) };
   },
   async remote_read(a) {
     if (/(^|\/)POTCAR/i.test(a.path)) throw new Error('POTCAR 受 VASP 许可保护，不能读取');
-    if (!(await ensureConnected())) throw new Error('未连接超算');
     const n = a.max_chars || 6000;
-    const r = await api.ssh.read(state.serverId, a.path, { maxBytes: Math.max(n * 3, 20000), tail: !a.head });
+    const r = await api.ssh.read(state.serverId, await remotePath(a.path), { maxBytes: Math.max(n * 3, 20000), tail: !a.head });
     return { path: r.path, size: r.size, content: a.head ? r.text.slice(0, n) : r.text.slice(-n) };
   },
   async remote_command(a) {
     const c = String(a.command || '');
     if (/POTCAR/.test(c) && !/^\s*grep\s+(-\w+\s+)*["']?(TITEL|ENMAX|TITEL\|ENMAX|ENMAX\|TITEL)/.test(c)) throw new Error('出于 VASP 许可要求，不能执行读取 POTCAR 内容的命令');
     if (!(await ensureConnected())) throw new Error('未连接超算');
-    const danger = /\brm\s|\bmv\s|scancel|qdel|bkill|chmod|>\s*\S/.test(c);
+    if (SENSITIVE.test(c)) throw new Error('命令涉及私钥或凭据类文件，AI 不能执行');
+    const danger = /\brm\s|\bmv\s|scancel|qdel|bkill|chmod|>\s*\S/.test(c) || dangersIn(c).length > 0;
     const ok = await confirmCard(danger ? '⚠ AI 请求执行可能修改文件的命令' : 'AI 请求在超算上执行命令', h('div', {}, a.cwd ? h('div', { class: 'muted' }, '目录：' + a.cwd) : null, h('pre', {}, c)), { ok: '执行', danger });
     if (!ok) return { executed: false, message: '用户拒绝执行' };
     const r = await api.ssh.exec(state.serverId, c, { cwd: a.cwd || null, timeout: 60000 });
@@ -465,7 +489,7 @@ const IMPL = {
     return { exit_code: r.code, stdout: clip(r.stdout, 6000), stderr: clip(r.stderr, 2000) };
   },
   async open_in_editor(a) {
-    if (a.path.startsWith('remote:')) await openFile(a.path.slice(7), { remote: state.serverId }); else await openFile(localPath(a.path));
+    if (a.path.startsWith('remote:')) await openFile(await remotePath(a.path.slice(7), '打开'), { remote: state.serverId }); else await openFile(await localPath(a.path));
     return { opened: true };
   },
 };
@@ -484,7 +508,7 @@ async function confirmStructure(r, target, { before = null } = {}) {
   if (r.structure.lattice && /\.xyz$/i.test(fixedName)) fixedName = fixedName.replace(/\.xyz$/i, '.vasp');
   if (!r.structure.lattice && !/\.xyz$/i.test(fixedName)) fixedName = fixedName.replace(/\.[A-Za-z]+$/, '') + '.xyz';
   const host = h('div', { class: 'chat-3d' });
-  const exists = await api.fs.exists(localPath(fixedName));
+  const exists = await api.fs.exists(await localPath(fixedName));
   const pending = confirmCard(`${exists ? '覆盖' : '保存'}结构 ${fixedName}`, h('div', {}, host,
     h('div', { style: { margin: '6px 0' } }, describe(r.structure) + (before ? `（原 ${before.atoms.length} 个原子）` : '')),
     h('div', { class: 'muted', style: { fontSize: '12px' } }, '来源：' + r.source + (r.info ? '；' + r.info : '')),
@@ -644,7 +668,7 @@ export async function send(text, { display = null } = {}) {
   } catch (e) {
     currentReq = null;
     if (stopFlag || /已停止/.test(e.message)) { stopFlag = true; }
-    const noKey = /401|403|密钥|还没有设置/.test(e.message);
+    const noKey = /401|403|密钥|还没有设置|已关闭/.test(e.message);
     if (!stopFlag) 
     addErr('AI 请求失败：' + e.message, noKey || /模型/.test(e.message) ? [h('button', { class: 'btn sm primary', onclick: () => emit('open-settings', 'ai') }, '打开 AI 设置')] : []);
     // 回滚未完成的 tool_calls，避免下次请求报格式错误
@@ -882,10 +906,10 @@ async function expandMentions(text) {
   // @相对路径、@remote:/绝对路径；含空格等字符的路径写成 @"路径"（拖拽引用时自动加引号）
   for (const m of text.matchAll(/@(remote:)?(?:"([^"\n]+)"|([^\s，。,;；"]+))/g)) {
     const path = m[2] ?? m[3];
-    if (/POTCAR/i.test(path)) continue;
+    if (/POTCAR/i.test(path) || SENSITIVE.test(path)) continue;
     try {
       if (m[1]) { if (!isConnected()) continue; const r = await api.ssh.read(state.serverId, path, { maxBytes: 60000, tail: true }); out.push(`【引用远程文件 ${path}（末尾）】\n\`\`\`\n${headTail(r.text, 3000)}\n\`\`\``); }
-      else { const p = localPath(path); const st = await api.fs.stat(p); if (!st || st.isDir) { if (st?.isDir) { const f = await listProjectFiles({ dir: p, depth: 2, max: 80 }); out.push(`【引用文件夹 ${path}】\n${f.map(x => x.rel).join('\n')}`); } continue; }
+      else { const p = await localPath(path); const st = await api.fs.stat(p); if (!st || st.isDir) { if (st?.isDir) { const f = await listProjectFiles({ dir: p, depth: 2, max: 80 }); out.push(`【引用文件夹 ${path}】\n${f.map(x => x.rel).join('\n')}`); } continue; }
         const r = await api.fs.read(p, { maxBytes: 200000, tail: true }); if (!r.binary) out.push(`【引用文件 ${path}】\n\`\`\`\n${headTail(r.text, 3000)}\n\`\`\``); }
     } catch { /* 忽略无效引用 */ }
   }
@@ -897,7 +921,11 @@ function renderCtx() {
   const box = $('#chat-ctx'); box.innerHTML = '';
   const t = activeTab();
   if (state.root) box.append(h('span', { class: 'pill', title: state.root }, icon('folder'), basename(state.root)));
-  if (t) box.append(h('span', { class: 'pill', title: t.path }, icon('file'), (t.remote ? '远程 · ' : '') + t.title));
+  if (t) {
+    const secret = SENSITIVE.test(t.path || t.title), on = attachOk(t);
+    box.append(h('span', { class: 'pill' + (on ? '' : ' off'), 'data-k': 'ctx-file', title: secret ? '私钥或凭据类文件，不会发给 AI' : on ? `${t.path}\n发送时会附带这个文件的片段，点击可以不附带` : `${t.path}\n不附带；点击恢复`, onclick: secret ? null : () => { detached.has(t.id) ? detached.delete(t.id) : detached.add(t.id); renderCtx(); } },
+      icon('file'), (t.remote ? '远程 · ' : '') + t.title, secret ? '' : h('span', { class: 'px' }, on ? '×' : '+')));
+  }
   const s = server(); if (s) box.append(h('span', { class: 'pill' }, h('span', { class: 'dot' + (isConnected() ? ' on' : '') }), s.name || s.host));
 }
 function renderQuick() {

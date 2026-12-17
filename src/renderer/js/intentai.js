@@ -24,10 +24,10 @@ const SCHEMA = {
   },
   vasp: {
     task: { type: 'string', enum: Object.keys(TASKS), description: Object.entries(TASKS).map(([k, v]) => `${k}=${v.label}`).join('，') },
-    encut: { type: 'number' }, kspacing: { type: 'number', description: 'k 点间距 1/Å，常用 0.2–0.3' },
+    encut: { type: 'number' }, kspacing: { type: 'number', description: 'k 点间距 1/Å；不填时自动（金属 0.2，化合物 0.25，DOS 0.15）' },
     ispin: { type: 'integer', enum: [1, 2] }, ivdw: { type: 'integer', enum: [0, 11, 12, 20, 4], description: '0 不加，11 D3(zero)，12 D3(BJ)，20 TS，4 dDsC' },
     gga: { type: 'string', enum: Object.keys(VASP_FUNCTIONALS), description: '泛函：' + VASP_FUNCTIONAL_HELP() }, ldauText: { type: 'string', description: '如 "Fe:5.3, Co:3.3"' },
-    dipole: { type: 'string', enum: ['auto', 'on', 'off'] }, ediffg: { type: 'number' }, aimdT: { type: 'number' }, aimdSteps: { type: 'integer' },
+    dipole: { type: 'string', enum: ['auto', 'on', 'off'] }, ediffg: { type: 'number' }, aimdT: { type: 'number' }, aimdSteps: { type: 'integer' }, aimdPs: { type: 'number', description: 'AIMD 总时长 ps（给了它就不用给步数，软件按步长换算）' }, aimdPotim: { type: 'number', description: 'AIMD 步长 fs' },
     nodes: { type: 'integer' }, ncore: { type: 'integer' }, walltime: { type: 'string' },
   },
   xtb: {
@@ -43,7 +43,7 @@ const SCHEMA = {
 export async function aiParams(text, software, current = {}, context = '') {
   const props = SCHEMA[software]; if (!props) throw new Error('不支持的软件');
   const tool = { type: 'function', function: { name: 'set_parameters', description: '根据用户需求填写计算参数。只填写需要修改或用户明确要求的参数；不确定的不要填。', parameters: { type: 'object', properties: { ...props, notes: { type: 'string', description: '一两句中文说明：为什么这样选、需要用户注意什么' } } } } };
-  const sys = `你是计算化学助手。用户在化境 PEScape 的${software === 'vasp' ? ' VASP' : software === 'xtb' ? ' xTB/CREST' : software === 'multiwfn' ? ' Multiwfn' : ' Gaussian 16'} 参数表单里用一句话描述需求，请调用 set_parameters 填写参数。遵循计算化学常规：开壳层多重度与电子数奇偶一致；M06-2X、ωB97X-D 不再加 D3；表面/吸附用固定晶胞弛豫；溶剂名必须用该软件支持的写法。`;
+  const sys = `你是计算化学助手。用户在化境 PEScape 的${software === 'vasp' ? ' VASP' : software === 'xtb' ? ' xTB/CREST' : software === 'multiwfn' ? ' Multiwfn' : ' Gaussian 16'} 参数表单里用一句话描述需求，请调用 set_parameters 填写参数。遵循计算化学常规：开壳层多重度与电子数奇偶一致；色散只加给有参数的泛函（ωB97X-D 等自带色散的不再加，M06-2X 只能用 GD3）；表面/吸附用固定晶胞弛豫；溶剂名必须用该软件支持的写法。`;
   const msg = `需求：${text}\n当前参数：${JSON.stringify(current)}${context ? '\n体系信息：' + context : ''}`;
   const r = await api.llm.chat({ messages: [{ role: 'system', content: sys }, { role: 'user', content: msg }], tools: [tool] });
   const call = (r.message?.tool_calls || []).find(c => c.function?.name === 'set_parameters');

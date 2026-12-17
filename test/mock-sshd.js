@@ -144,10 +144,10 @@ printf "   1  -5.07054   0.000\n   2  -5.06900   0.966\n   3  -5.06500   3.476\n
 echo " CREST terminated normally."
 `);
   w('Multiwfn', `#!/bin/bash\ncat > /dev/null\ncat ${FX}/multiwfn.out\n`);
-  // 假的 POTCAR 库（只含 TITEL/ENMAX 两行，模拟真实格式的头部）
-  for (const [el, en] of [['Pt', '230.283'], ['C', '400.000'], ['O', '400.000'], ['H', '250.000']]) {
+  // 假的 POTCAR 库（只含 TITEL / ENMAX / ZVAL 三行，模拟真实格式的头部）
+  for (const [el, en, zv] of [['Pt', '230.283', 10], ['C', '400.000', 4], ['O', '400.000', 6], ['H', '250.000', 1], ['Cu', '295.446', 11], ['Ni', '269.532', 10]]) {
     fs.mkdirSync(path.join(home, 'potpaw_PBE', el), { recursive: true });
-    fs.writeFileSync(path.join(home, 'potpaw_PBE', el, 'POTCAR'), `  PAW_PBE ${el} fake\n   TITEL  = PAW_PBE ${el} fake\n   ENMAX  =  ${en}; ENMIN  =  100.000 eV\n`);
+    fs.writeFileSync(path.join(home, 'potpaw_PBE', el, 'POTCAR'), `  PAW_PBE ${el} fake\n   TITEL  = PAW_PBE ${el} fake\n   ENMAX  =  ${en}; ENMIN  =  100.000 eV\n   POMASS =   10.000; ZVAL   =   ${zv}.000    mass and valenz\n`);
   }
   fs.writeFileSync(path.join(home, '.bashrc'), `export PATH=${bin}:$PATH\nmodule() { true; }\n`);
   fs.writeFileSync(path.join(home, '.bash_profile'), `source ~/.bashrc\n`);
@@ -156,7 +156,8 @@ echo " CREST terminated normally."
 
 export function startMockSSHD({ port = 0, password = 'secret', otp = null, scheduler = 'slurm', root = fs.mkdtempSync(path.join(os.tmpdir(), 'qf-sshd-')) } = {}) {
   const cl = makeFakeCluster(root, { scheduler });
-  const hostKey = utils.generateKeyPairSync('ed25519').private;
+  // ssh2 生成的 ed25519 密钥偶尔（约千分之三）连自己都读不回来，测试会随机失败：读不回来就重新生成
+  let hostKey; do hostKey = utils.generateKeyPairSync('ed25519').private; while (utils.parseKey(hostKey) instanceof Error);
   const clients = new Set();
   const server = new Server({ hostKeys: [hostKey] }, (client) => {
     clients.add(client); client.on('close', () => clients.delete(client));

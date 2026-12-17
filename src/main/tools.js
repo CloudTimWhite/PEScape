@@ -2,6 +2,7 @@
 // 只允许官方仓库与 GitHub 的下载域名；下载的文件缓存在 userData/tools-cache。
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 
 export const TOOL_REPOS = { xtb: 'grimme-lab/xtb', crest: 'crest-lab/crest' };
 const OK_HOST = /^(github\.com|api\.github\.com|objects\.githubusercontent\.com|release-assets\.githubusercontent\.com|github-releases\.githubusercontent\.com|codeload\.github\.com)$/i;
@@ -23,15 +24,18 @@ export async function latest(fetch, tool, variant = '') {
   const rel = await r.json();
   const a = pickAsset(tool, rel, variant);
   if (!a) throw new Error(`${repo} 的最新发布（${rel.tag_name}）里没有找到 Linux 预编译包`);
-  return { tool, repo, version: String(rel.tag_name || '').replace(/^v/i, '') || 'latest', name: a.name, size: a.size, url: a.browser_download_url, page: rel.html_url };
+  return { tool, repo, version: String(rel.tag_name || '').replace(/^v/i, '') || 'latest', name: a.name, size: a.size, sha256: String(a.digest || '').match(/^sha256:([0-9a-f]{64})$/i)?.[1].toLowerCase() || null, url: a.browser_download_url, page: rel.html_url };
 }
+const fileHash = (file) => new Promise((res, rej) => { const h = createHash('sha256'); fs.createReadStream(file).on('data', d => h.update(d)).on('end', () => res(h.digest('hex'))).on('error', rej); });
+// info.sha256：GitHub 发布页给出的校验值；缓存和新下载的文件都要一致，不一致就删除
 export async function download(fetch, cacheDir, info, onProgress) {
   const u = new URL(info.url);
   if (u.protocol !== 'https:' || !OK_HOST.test(u.hostname)) throw new Error('只允许从 GitHub 官方发布页下载');
   if (!/^[\w.+-]+$/.test(info.name)) throw new Error('文件名不合法');
   fs.mkdirSync(cacheDir, { recursive: true });
   const dest = path.join(cacheDir, info.name);
-  try { if (info.size && fs.statSync(dest).size === info.size) return { path: dest, cached: true, size: info.size }; } catch { /* 没有缓存 */ }
+  const intact = async (f) => !info.sha256 || await fileHash(f) === info.sha256;
+  try { if (info.size && fs.statSync(dest).size === info.size && await intact(dest)) return { path: dest, cached: true, size: info.size, verified: !!info.sha256 }; } catch { /* 没有缓存 */ }
   const r = await fetch(info.url, { headers: { 'User-Agent': 'PEScape' } });
   if (!r.ok || !r.body) throw new Error(`下载失败（HTTP ${r.status}）`);
   const total = +(r.headers.get('content-length') || info.size || 0);
@@ -50,9 +54,10 @@ export async function download(fetch, cacheDir, info, onProgress) {
   } catch (e) { ws.destroy(); try { fs.unlinkSync(tmp); } catch { /* */ } throw new Error('下载中断：' + e.message); }
   await new Promise((res, rej) => ws.end((e) => (e ? rej(e) : res())));
   if (info.size && got !== info.size) { try { fs.unlinkSync(tmp); } catch { /* */ } throw new Error(`下载不完整（${got} / ${info.size} 字节）`); }
+  if (!(await intact(tmp))) { try { fs.unlinkSync(tmp); } catch { /* */ } throw new Error(`${info.name} 的 SHA-256 与 GitHub 发布页不一致，文件可能损坏或被替换，已删除。请重试，或手动下载后选择“已下载的安装包”`); }
   fs.renameSync(tmp, dest);
   onProgress?.({ file: info.name, transferred: got, total: total || got });
-  return { path: dest, cached: false, size: got };
+  return { path: dest, cached: false, size: got, verified: !!info.sha256 };
 }
 // 用户自己选择的本地安装包：只检查文件名与大小
 export function localPackage(file) {
