@@ -39,9 +39,14 @@ function multiplicity(t) {
 function cores(t) { return num(t.match(/(\d+)\s*(?:个)?\s*(?:核|cores?|cpus?|线程|threads?|procs?)(?![A-Za-z])/i)) ?? num(t.match(/nproc(?:shared)?\s*=?\s*(\d+)/i)); }
 function memory(t) { const m = t.match(/(?:内存|mem(?:ory)?)\s*(?:为|是|=|:|：)?\s*(\d+)\s*(gb|g|mb)\b/i) || t.match(/(\d+)\s*(gb|g)\s*(?:内存|mem)/i); return m ? `${m[1]}${/mb/i.test(m[2]) ? 'MB' : 'GB'}` : null; }
 function walltime(t) {
+  const hms = (seconds) => {
+    const total = Math.round(seconds);
+    const h = Math.floor(total / 3600), min = Math.floor((total % 3600) / 60), sec = total % 60;
+    return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+  };
   let m = t.match(/(\d+(?:\.\d+)?)\s*(?:个)?\s*(?:小时|h\b|hours?\b|hrs?\b)/i);
-  if (m) { const h = Math.round(+m[1]); return `${String(h).padStart(2, '0')}:00:00`; }
-  m = t.match(/(\d+)\s*(?:天|days?\b)/i); if (m) return `${+m[1] * 24}:00:00`;
+  if (m) return hms(+m[1] * 3600);
+  m = t.match(/(\d+(?:\.\d+)?)\s*(?:天|days?\b)/i); if (m) return hms(+m[1] * 86400);
   m = t.match(/(?:时长|walltime|time)\s*(?:=|:|：)?\s*(\d+:\d{2}(?::\d{2})?)/i); if (m) return m[1].split(':').length === 2 ? m[1] + ':00' : m[1];
   return null;
 }
