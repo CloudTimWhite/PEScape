@@ -181,6 +181,15 @@ test('需求描述 → 参数（不依赖 AI）', () => {
   assert.equal(parseIntent('CREST 构象搜索', 'gaussian').notes.length, 1);
 });
 
+test('小数时长 → walltime（小时/天）', () => {
+  assert.equal(parseGaussianIntent('跑 0.25 小时').params.walltime, '00:15:00');
+  assert.equal(parseGaussianIntent('跑 1.5 小时').params.walltime, '01:30:00');
+  assert.equal(parseGaussianIntent('run 2.25 hours').params.walltime, '02:15:00');
+  assert.equal(parseGaussianIntent('跑 1.5 天').params.walltime, '36:00:00');
+  assert.equal(parseGaussianIntent('跑 48 小时').params.walltime, '48:00:00');
+  assert.equal(parseGaussianIntent('跑 2 天').params.walltime, '48:00:00');
+});
+
 import { parseWinSCPRegistry, parseWinSCPIni, parsePuTTYRegistry, parseSSHConfig } from '../src/main/sites.js';
 import { parseStructureIntent } from '../src/core/intent.js';
 
